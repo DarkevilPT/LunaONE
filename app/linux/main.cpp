@@ -278,6 +278,18 @@ class Desktop final : public lunanx::ui::SceneHost
     // Renders the scene into a PNG without a window, to check the layout.
     void Snapshot(const std::string& path, int seconds)
     {
+        // LUNAONE_SNAPSHOT_SIZE=1024x768 renders another shape: tablet, phone.
+        int shot_width = 1280, shot_height = 720;
+        if (const char* size = std::getenv("LUNAONE_SNAPSHOT_SIZE"))
+        {
+            int width = 0, height = 0;
+            if (std::sscanf(size, "%dx%d", &width, &height) == 2 && width > 0 && height > 0)
+            {
+                shot_width = width;
+                shot_height = height;
+            }
+        }
+        if (const char* language = std::getenv("LUNAONE_SNAPSHOT_LANGUAGE")) lunanx::SetUiLanguage(language);
         auto loop = g_main_loop_new(nullptr, FALSE);
         images_ = std::thread([this] { LoadImages(); });
         scene_.Start();
@@ -297,6 +309,9 @@ class Desktop final : public lunanx::ui::SceneHost
                 game.image_landscape = "https://m.media-amazon.com/images/I/D1p70L4uifL.png";
                 game.publisher = "Publisher";
                 game.genres = {"Action", "Aventure"};
+                game.description = "Jump into the arena, grab the ball and lead your team to a last-second "
+                                   "victory. A fast arcade season with ranked matches, local play and a new "
+                                   "stadium every week.";
                 games.push_back(std::move(game));
             }
             scene_.ShowGames(std::make_shared<lunanx::luna::LunaClient>(lunanx::luna::CookieJar {}), std::move(games));
@@ -306,7 +321,8 @@ class Desktop final : public lunanx::ui::SceneHost
         {
             using lunanx::ui::Move;
             const std::map<std::string, Move> names {{"up", Move::Up}, {"down", Move::Down}, {"left", Move::Left},
-                {"right", Move::Right}, {"enter", Move::Activate}, {"back", Move::Back}, {"menu", Move::Menu}};
+                {"right", Move::Right}, {"enter", Move::Activate}, {"back", Move::Back}, {"menu", Move::Menu},
+                {"search", Move::Search}, {"next", Move::NextSection}, {"previous", Move::PreviousSection}};
             std::string list = keys;
             for (std::size_t start = 0; start <= list.size();)
             {
@@ -321,22 +337,24 @@ class Desktop final : public lunanx::ui::SceneHost
             Desktop* self;
             std::string path;
             GMainLoop* loop;
-        } shot{this, path, loop};
+            int width, height;
+        } shot{this, path, loop, shot_width, shot_height};
         // A frame every half second, as a window would draw, so that the
         // artwork is requested and the backdrop fades in.
         g_timeout_add(500, +[](gpointer data) -> gboolean {
-            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1280, 720);
+            auto& shot = *static_cast<Shot*>(data);
+            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, shot.width, shot.height);
             auto cr = cairo_create(surface);
-            static_cast<Desktop*>(data)->Paint(cr, 1280, 720);
+            shot.self->Paint(cr, shot.width, shot.height);
             cairo_destroy(cr);
             cairo_surface_destroy(surface);
             return G_SOURCE_CONTINUE;
-        }, this);
+        }, &shot);
         g_timeout_add_seconds(seconds, +[](gpointer data) -> gboolean {
             auto& shot = *static_cast<Shot*>(data);
-            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1280, 720);
+            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, shot.width, shot.height);
             auto cr = cairo_create(surface);
-            shot.self->Paint(cr, 1280, 720);
+            shot.self->Paint(cr, shot.width, shot.height);
             cairo_destroy(cr);
             cairo_surface_write_to_png(surface, shot.path.c_str());
             cairo_surface_destroy(surface);

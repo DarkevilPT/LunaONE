@@ -7,6 +7,7 @@
 #include "input/keyboard_relay.hpp"
 #include "input/keyboard_gamepad.hpp"
 #include "input/luna_input_encoder.hpp"
+#include "input/menu_pair_filter.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/luna_client.hpp"
@@ -86,7 +87,7 @@ class LunaStreamSession
         return keyboard_as_controller_.load() ? mouse_engaged_.load() : pointer_relative_.load();
     }
     // The on-screen keyboard over the game, opened and closed with
-    // L1 + L2 + R1 + R2 (LB + LT + RB + RT): what to draw, nothing while it is
+    // View + Menu (Select + Start) pressed briefly: what to draw, nothing while it is
     // closed. The revision changes with what it shows, to redraw it then;
     // asked each frame, it also moves the keyboard a finger holds and fills
     // the bar that shows how long it was held.
@@ -108,7 +109,7 @@ class LunaStreamSession
     bool TouchKeyboard(KeyboardTouch phase, std::uint64_t finger, float x, float y, float width, float height,
                        float max_unit = 76);
     // « ABC » on the on-screen controller: opens or closes the keyboard as
-    // L1 + L2 + R1 + R2 does. Nothing before the game shows, or with the
+    // View + Menu does. Nothing before the game shows, or with the
     // keyboard turned off in the settings.
     void ToggleKeyboard();
     // The keyboard's hint names the buttons as this controller shows them.
@@ -154,6 +155,9 @@ class LunaStreamSession
     // into gamepad_ by UpdateGamepad (under mutex_).
     input::KeyboardGamepad keyboard_pad_;
     input::GamepadState controller_pad_;
+    // View and Menu wait a moment for each other before reaching the game:
+    // together, they are the keyboard's and the exit's (under mutex_).
+    input::MenuPairFilter menu_pair_;
     // The mouse beside the keyboard: its movements, added up, become the
     // right stick every few milliseconds; left click RT, right click LT.
     input::GamepadState mouse_pad_;

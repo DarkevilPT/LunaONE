@@ -72,8 +72,8 @@ class TouchPad
             break;
         case lunanx::input::TouchEvent::Keyboard:
         {
-            // « ABC »: State() holds L1 + L2 + R1 + R2 for a moment, which
-            // the session reads like the chord on a controller.
+            // « ABC »: State() holds View + Menu for a moment, which the
+            // session reads like the chord on a controller, let go at once.
             std::lock_guard lock(mutex_);
             keyboard_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
             break;
@@ -148,8 +148,7 @@ class TouchPad
         auto state = state_;
         if (std::chrono::steady_clock::now() < keyboard_until_)
         {
-            state.buttons |= lunanx::input::kLeftShoulder | lunanx::input::kRightShoulder;
-            state.left_trigger = state.right_trigger = 255;
+            state.buttons |= lunanx::input::kBack | lunanx::input::kStart;
         }
         return state;
     }

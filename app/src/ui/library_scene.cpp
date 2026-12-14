@@ -670,7 +670,7 @@ std::string LibraryScene::Hints() const
         return Name(preferences.swap_ab ? PadButton::B : PadButton::A) + "  " + Tr("Valider") + "    " +
                Name(preferences.swap_ab ? PadButton::A : PadButton::B) + "  " + Tr("Retour") + "    " +
                Name(PadButton::Menu) + "  " + Tr("Menu") +
-               (preferences.virtual_keyboard && client_ ? "    " + input::KeyboardChordName(family_) + "  " + Tr("Clavier") : "") +
+               (preferences.virtual_keyboard && client_ ? "    " + host_.KeyboardShortcut(family_) + "  " + Tr("Clavier") : "") +
                "    " + TrFormat("Quitter une partie : {}", {host_.ExitShortcut(family_)});
     case InputDevice::Keyboard:
         return "← → ↑ ↓ " + Tr("Naviguer") + "    ↵ " + Tr("Valider") + "    ⌫ " + Tr("Retour") + "    " + fullscreen;
@@ -688,9 +688,11 @@ void LibraryScene::DrawPanel()
     Clickable({0, 0, pixel_width_, pixel_height_}, [this](int) {
         if (panel_back_) panel_back_();
     });
-    const float width = keyboard_ ? 900 : 640, inner = width - 56, limit = keyboard_ ? 680 : 600;
-    const float keyboard_height = keyboard_ ? keyboard_->Rows().size() * 56 + 44 : 0;
-    const float field_height = field_ ? 62 + keyboard_height : 0;
+    // With the purple keyboard, the card stays at the top, above it, and the
+    // keyboard's own line shows the search.
+    const bool keyboard = KeyboardOpen();
+    const float width = 640, inner = width - 56, limit = 600;
+    const float field_height = field_ && !keyboard ? 62 : 0;
     std::vector<int> buttons;
     for (std::size_t i = 0; i < rows_.size(); ++i)
         if (rows_[i].kind == 4) buttons.push_back(static_cast<int>(i));
@@ -719,7 +721,7 @@ void LibraryScene::DrawPanel()
     float height = 0;
     while (last < static_cast<int>(rows_.size()) && fits(panel_first_, last)) height += height_of(rows_[last++]);
     const float card_height = 84 + field_height + height + bar + 18;
-    const float left = (width_ - width) / 2, top = std::max(12.f, (720 - card_height) / 2);
+    const float left = (width_ - width) / 2, top = keyboard ? 12.f : std::max(12.f, (720 - card_height) / 2);
     const auto card = At(left, top, width, card_height);
     Rect(card, 0xff1a1530, 22, 1, 0x668e80a6);
     Clickable(card, [](int) {});
@@ -728,7 +730,7 @@ void LibraryScene::DrawPanel()
     if (last < static_cast<int>(rows_.size())) Label(At(left + width - 44, top + card_height - 30, 20, 20), "▼", 12, kSecondary);
     const bool keys = device_ != InputDevice::Mouse;
     float y = top + 76;
-    if (field_)
+    if (field_ && !keyboard)
     {
         // The search field: text centred with a margin, caret at the end.
         Rect(At(left + 28, y, inner, 50), kCard, 12, 2, kViolet);
@@ -738,7 +740,6 @@ void LibraryScene::DrawPanel()
         Label(At(left + 44, y, inner - 32, 50), empty ? Tr("Titre du jeu") : field_text_ + (caret ? "|" : ""), 19,
               empty ? kSecondary : kText);
         Clickable(At(left + 28, y, inner, 50), [this](int) { field_focused_ = true; });
-        if (keyboard_) DrawKeyboard(left, y + 62, width);
         y += field_height;
     }
     for (int i = panel_first_; i < last; ++i)
@@ -788,45 +789,78 @@ void LibraryScene::DrawPanel()
             if (rows_[i].action) rows_[i].action();
         });
     }
+    if (keyboard) DrawGameKeyboard();
 }
 
-void LibraryScene::DrawKeyboard(float left, float top, float width)
+namespace
 {
-    const auto& rows = keyboard_->Rows();
-    const float unit = 64, gap = 6, height = 50;
-    float y = top;
-    for (std::size_t r = 0; r < rows.size(); ++r)
+// ui::PaintGameKeyboard's canvas over the library: its shapes become paints.
+class SceneKeyboardCanvas
+{
+  public:
+    SceneKeyboardCanvas(std::vector<Paint>& paints, SceneHost& host) : paints_(paints), host_(host) {}
+
+    void RoundRect(float left, float top, float width, float height, float radius, std::uint32_t fill,
+                   std::uint32_t stroke, float line)
     {
-        int units = 0;
-        for (const auto& key : rows[r]) units += key.span;
-        float x = left + (width - (units * unit - gap)) / 2;
-        for (std::size_t c = 0; c < rows[r].size(); ++c)
-        {
-            const auto& key = rows[r][c];
-            const auto box = At(x, y, key.span * unit - gap, height);
-            const bool focused = r == keyboard_->Row() && c == keyboard_->Column();
-            const bool active = key.kind == KeyKind::Shift && keyboard_->Shifted();
-            Rect(box, focused ? kFocus : active ? 0xff3a2c66 : kCard, 10, focused ? 2 : 0, kViolet);
-            Label(box, key.label, key.span > 1 ? 16 : 20, kText, Font::Bold, Align::Center);
-            Clickable(box, [this, r, c](int) {
-                if (!keyboard_) return;
-                keyboard_->Focus(r, c);
-                KeyboardMove(Move::Activate);
-            });
-            x += key.span * unit;
-        }
-        y += height + gap;
+        Paint paint;
+        paint.box = {left, top, width, height};
+        paint.color = fill;
+        paint.radius = radius;
+        paint.stroke = (stroke >> 24) ? line : 0;
+        paint.stroke_color = stroke;
+        paints_.push_back(std::move(paint));
     }
-    using input::PadButton;
-    const bool swapped = LoadPlaybackPreferences().swap_ab;
-    const std::string hint = Name(swapped ? PadButton::B : PadButton::A) + "  " + Tr("Saisir") + "    " +
-        Name(swapped ? PadButton::A : PadButton::B) + "  " + Tr("Effacer") + "    " + Name(PadButton::X) + "  " +
-        Tr("Espace") + "    " + Name(PadButton::Y) + "  " + Tr("Maj") + "    " + Name(PadButton::Menu) + "  " +
-        Tr("Valider") + "    " + input::KeyboardChordName(family_) + "  " + Tr("Masquer le clavier");
-    Label(At(left + 20, y + 4, width - 40, 30), hint, 13, kSecondary, Font::Regular, Align::Center);
+    void Polygon(const std::vector<float>& points, std::uint32_t fill, std::uint32_t stroke, float line)
+    {
+        Paint paint;
+        paint.kind = Paint::Kind::Path;
+        for (std::size_t i = 0; i + 1 < points.size(); i += 2) paint.points.push_back({points[i], points[i + 1]});
+        paint.color = fill;
+        paint.stroke = (stroke >> 24) ? line : 0;
+        paint.stroke_color = stroke;
+        paints_.push_back(std::move(paint));
+    }
+    void Line(float x1, float y1, float x2, float y2, std::uint32_t color, float line)
+    {
+        Paint paint;
+        paint.kind = Paint::Kind::Path;
+        paint.points = {{x1, y1}, {x2, y2}};
+        paint.closed = false;
+        paint.stroke = line;
+        paint.stroke_color = color;
+        paints_.push_back(std::move(paint));
+    }
+    float TextWidth(const std::string& text, float size) { return host_.TextWidth(text, size, Font::Bold); }
+    void Text(const std::string& text, float x, float y, float size, std::uint32_t color)
+    {
+        const float width = TextWidth(text, size);
+        Paint paint;
+        paint.kind = Paint::Kind::Text;
+        paint.box = {x - width / 2 - size, y - size, width + 2 * size, 2 * size};
+        paint.text = text;
+        paint.color = color;
+        paint.size = size;
+        paint.font = Font::Bold;
+        paint.align = Align::Center;
+        paints_.push_back(std::move(paint));
+    }
+
+  private:
+    std::vector<Paint>& paints_;
+    SceneHost& host_;
+};
+} // namespace
+
+void LibraryScene::DrawGameKeyboard()
+{
+    const auto preferences = LoadPlaybackPreferences();
+    auto view = keys_->View(family_, preferences.swap_ab, preferences.swap_xy);
+    // The search, also typed on a real keyboard.
+    view.text = field_text_;
+    SceneKeyboardCanvas canvas(paints_, host_);
+    PaintGameKeyboard(canvas, view, pixel_width_, pixel_height_, KeyboardUnit());
 }
-
-
 
 float LibraryScene::TrackOffset() const
 {
@@ -935,8 +969,7 @@ void LibraryScene::Navigate(Move move, InputDevice device)
     Used(device);
     if (panel_)
     {
-        if (keyboard_ && field_) KeyboardMove(move);
-        else PanelMove(move);
+        PanelMove(move);
     }
     else if (settings_) SettingsMove(move);
     else if (loading_)
@@ -1077,47 +1110,88 @@ void LibraryScene::PanelMove(Move move)
     }
 }
 
-void LibraryScene::KeyboardMove(Move move)
-{
-    switch (move)
-    {
-    case Move::Left: keyboard_->Move(-1, 0); break;
-    case Move::Right: keyboard_->Move(1, 0); break;
-    case Move::Up: keyboard_->Move(0, -1); break;
-    case Move::Down: keyboard_->Move(0, 1); break;
-    case Move::Search: keyboard_->ToggleShift(); break;
-    case Move::Space: field_text_ += ' '; break;
-    case Move::Activate:
-        if (keyboard_->Press(field_text_)) SubmitSearch();
-        break;
-    case Move::Back:
-        // Delete, or hide the keyboard once the field is empty.
-        if (field_text_.empty()) keyboard_.reset();
-        else VirtualKeyboard::Backspace(field_text_);
-        break;
-    case Move::Menu: SubmitSearch(); break;
-    default: break;
-    }
-}
-
 void LibraryScene::ToggleKeyboard()
 {
     if (!client_ || busy_ || loading_) return;
-    if (!LoadPlaybackPreferences().virtual_keyboard && !keyboard_) return;
+    if (!LoadPlaybackPreferences().virtual_keyboard && !KeyboardOpen()) return;
     if (!field_)
     {
         ShowSearch();
         if (!field_) return;
-        keyboard_ = std::make_unique<VirtualKeyboard>(UiLanguage());
+        if (!KeyboardOpen()) OpenKeyboard();
     }
-    else if (keyboard_) keyboard_.reset();
-    else keyboard_ = std::make_unique<VirtualKeyboard>(UiLanguage());
+    else if (KeyboardOpen()) CloseKeyboard();
+    else OpenKeyboard();
     host_.Redraw();
+}
+
+void LibraryScene::OpenKeyboard()
+{
+    const auto preferences = LoadPlaybackPreferences();
+    // In the interface language, which the market may have changed.
+    keys_ = std::make_unique<GameKeyboard>(UiLanguage());
+    keys_->SetLook({preferences.keyboard_size, preferences.keyboard_opacity, preferences.keyboard_x,
+                    preferences.keyboard_y});
+    // Opened by a button still held: it waits until it is let go.
+    keys_->Toggle();
+    std::vector<TypedKey> none;
+    keys_capture_ = keys_->Update(
+        input::ApplyControllerOptions(last_pad_, {preferences.swap_ab, preferences.swap_xy}), Clock::now(), none);
+    field_focused_ = true;
+    host_.Redraw();
+}
+
+void LibraryScene::CloseKeyboard()
+{
+    if (keys_) keys_->Close();
+}
+
+void LibraryScene::Typed(const std::vector<TypedKey>& typed)
+{
+    for (const auto& key : typed)
+    {
+        field_focused_ = true;
+        if (key.key == "Enter")
+        {
+            // The keyboard closed itself; the games found can be chosen.
+            SubmitSearch();
+            return;
+        }
+        if (key.key != "Backspace") field_text_ += key.key;
+        else if (!field_text_.empty()) VirtualKeyboard::Backspace(field_text_);
+        // Delete once the field is empty: the keyboard hides.
+        else CloseKeyboard();
+    }
+}
+
+void LibraryScene::KeepKeyboardLook()
+{
+    if (!keys_ || !keys_->TakeLookChanged()) return;
+    const auto look = keys_->Look();
+    auto preferences = LoadPlaybackPreferences();
+    preferences.keyboard_size = look.size;
+    preferences.keyboard_opacity = look.opacity;
+    preferences.keyboard_x = look.x;
+    preferences.keyboard_y = look.y;
+    SavePlaybackPreferences(preferences);
 }
 
 void LibraryScene::Click(float x, float y, int clicks)
 {
     Used(InputDevice::Mouse);
+    // A key of the purple keyboard, or its − and +; elsewhere on it, nothing.
+    if (KeyboardOpen())
+    {
+        std::vector<TypedKey> typed;
+        if (keys_->TouchDown(0, x, y, pixel_width_, pixel_height_, KeyboardUnit(), Clock::now(), typed))
+        {
+            keys_->TouchUp(0, x, y, pixel_width_, pixel_height_, KeyboardUnit());
+            Typed(typed);
+            KeepKeyboardLook();
+            host_.Redraw();
+            return;
+        }
+    }
     for (auto hit = hits_.rbegin(); hit != hits_.rend(); ++hit)
         if (hit->box.Contains(x, y))
         {
@@ -1218,15 +1292,29 @@ void LibraryScene::ToggleFullscreen()
 
 void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFamily family)
 {
+    const auto now = Clock::now();
+    if (keys_)
+    {
+        // The hint back after a size or opacity change, by any means.
+        keys_->Hold(now);
+        if (keys_->Revision() != keys_revision_)
+        {
+            keys_revision_ = keys_->Revision();
+            host_.Redraw();
+        }
+    }
     if (!state)
     {
         pad_ = shoulders_ = 0;
-        chord_held_ = false;
+        chord_held_ = menu_armed_ = false;
+        last_pad_ = {};
         return;
     }
     family_ = family;
     const auto& pad = *state;
-    const bool swapped = LoadPlaybackPreferences().swap_ab;
+    last_pad_ = pad;
+    const auto preferences = LoadPlaybackPreferences();
+    const bool swapped = preferences.swap_ab;
     enum : std::uint32_t { kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kA = 16, kB = 32, kMenu = 64, kY = 128, kX = 256 };
     std::uint32_t buttons = 0;
     const auto set = [&](bool on, std::uint32_t bit) { if (on) buttons |= bit; };
@@ -1239,11 +1327,29 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
     set(pad.buttons & input::kStart, kMenu);
     set(pad.buttons & input::kY, kY);
     set(pad.buttons & input::kX, kX);
-    // L1 and R1 alone change the section when released; the four shoulders
-    // and triggers together show or hide the keyboard.
+    // L1 and R1 alone change the section when released.
     const std::uint32_t shoulders = (pad.buttons & input::kLeftShoulder ? 1u : 0u) |
                                     (pad.buttons & input::kRightShoulder ? 2u : 0u) |
                                     (pad.left_trigger >= 128 ? 4u : 0u) | (pad.right_trigger >= 128 ? 8u : 0u);
+    // The purple keyboard has the controller, as in a game.
+    if (KeyboardOpen() || keys_capture_)
+    {
+        std::vector<TypedKey> typed;
+        keys_capture_ = keys_->Update(input::ApplyControllerOptions(pad, {preferences.swap_ab, preferences.swap_xy}),
+                                      now, typed);
+        if (pad.buttons || pad.left_trigger || pad.right_trigger) Used(InputDevice::Gamepad);
+        Typed(typed);
+        KeepKeyboardLook();
+        if (keys_ && keys_->Revision() != keys_revision_)
+        {
+            keys_revision_ = keys_->Revision();
+            host_.Redraw();
+        }
+        pad_ = buttons;
+        shoulders_ = 0;
+        chord_held_ = menu_armed_ = false;
+        if (keys_capture_) return;
+    }
     if (latched_)
     {
         latched_ = buttons != 0 || shoulders != 0;
@@ -1251,26 +1357,42 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
         shoulders_ = 0;
         return;
     }
+    // View + Menu: the search with the keyboard once both are let go. Menu
+    // alone acts when let go, so that it does not open the settings first.
     if (VirtualKeyboardChord(pad) && !chord_held_)
     {
         chord_held_ = true;
+        menu_armed_ = false;
         Used(InputDevice::Gamepad);
+    }
+    if (chord_held_)
+    {
+        pad_ = buttons;
+        shoulders_ = 0;
+        if (pad.buttons & (input::kBack | input::kStart)) return;
+        chord_held_ = false;
         ToggleKeyboard();
+        latched_ = buttons != 0 || shoulders != 0;
+        return;
     }
     if (shoulders) shoulders_ |= shoulders;
     else if (shoulders_)
     {
         const auto gesture = shoulders_;
-        const bool chord = chord_held_;
         shoulders_ = 0;
-        chord_held_ = false;
-        if (!chord && (gesture == 1 || gesture == 2))
+        if (gesture == 1 || gesture == 2)
             Navigate(gesture == 1 ? Move::PreviousSection : Move::NextSection, InputDevice::Gamepad);
     }
     const std::uint32_t pressed = buttons & ~pad_;
     pad_ = buttons;
-    if (chord_held_) return;
-    const auto now = Clock::now();
+    if (pressed & kMenu) menu_armed_ = buttons == kMenu;
+    else if (pressed) menu_armed_ = false;
+    if (menu_armed_ && !(buttons & kMenu))
+    {
+        menu_armed_ = false;
+        Navigate(Move::Menu, InputDevice::Gamepad);
+        return;
+    }
     const std::pair<std::uint32_t, Move> directions[] = {{kUp, Move::Up}, {kDown, Move::Down}, {kLeft, Move::Left},
                                                          {kRight, Move::Right}};
     for (const auto& [bit, move] : directions)
@@ -1287,8 +1409,8 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
             Navigate(move, InputDevice::Gamepad);
         }
     }
-    const std::pair<std::uint32_t, Move> actions[] = {{kA, Move::Activate}, {kB, Move::Back}, {kMenu, Move::Menu},
-                                                      {kY, Move::Search}, {kX, Move::Space}};
+    const std::pair<std::uint32_t, Move> actions[] = {{kA, Move::Activate}, {kB, Move::Back}, {kY, Move::Search},
+                                                      {kX, Move::Space}};
     for (const auto& [bit, move] : actions)
         if (pressed & bit)
         {
@@ -1304,7 +1426,7 @@ void LibraryScene::OpenPanel(std::string title, std::vector<Row> rows, std::func
     if (title != Tr("Rechercher un jeu"))
     {
         field_ = false;
-        keyboard_.reset();
+        CloseKeyboard();
     }
     panel_ = true;
     panel_title_ = std::move(title);
@@ -1325,7 +1447,7 @@ void LibraryScene::ClosePanel()
     panel_ = false;
     field_ = false;
     field_focused_ = false;
-    keyboard_.reset();
+    CloseKeyboard();
     rows_.clear();
     panel_back_ = nullptr;
     host_.Redraw();
@@ -1352,16 +1474,15 @@ void LibraryScene::ShowSearch()
     std::vector<Row> rows{{4, Tr("Annuler"), {}, false, [this] { ClosePanel(); }}};
     if (keyboard)
         rows.push_back({4, Tr("Clavier"), {}, false, [this] {
-            if (keyboard_) keyboard_.reset();
-            else keyboard_ = std::make_unique<VirtualKeyboard>(UiLanguage());
+            if (KeyboardOpen()) CloseKeyboard();
+            else OpenKeyboard();
             host_.Redraw();
         }});
     rows.push_back({4, Tr("Rechercher"), {}, false, [this] { SubmitSearch(); }});
     OpenPanel(Tr("Rechercher un jeu"), std::move(rows), [this] { ClosePanel(); });
     // With a controller in hand, the search opens with the keyboard; on a
     // touch screen too, where it is the only one.
-    if ((keyboard && device_ == InputDevice::Gamepad) || host_.TouchScreen())
-        keyboard_ = std::make_unique<VirtualKeyboard>(UiLanguage());
+    if ((keyboard && device_ == InputDevice::Gamepad) || host_.TouchScreen()) OpenKeyboard();
 }
 
 void LibraryScene::SubmitSearch()
@@ -1440,7 +1561,7 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
     // The shortcuts, named for the controller in hand, under their own heading.
     controller.rows.push_back({Tr("Raccourcis"), {}, 4});
     for (auto note : {TrFormat("Quitter une partie : {}", {host_.ExitShortcut(family_)}),
-                      TrFormat("Clavier virtuel, menus et jeux : {}", {input::KeyboardChordName(family_)}),
+                      TrFormat("Clavier virtuel, menus et jeux : {}", {host_.KeyboardShortcut(family_)}),
                       TrFormat("Infos techniques en jeu : {}", {host_.OverlayShortcut(family_)}),
                       TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
                                {"Ctrl+Alt+Shift+Q / " + Tr("Espace + Échap"), "Ctrl+Alt+Shift+Z"})})

@@ -4,6 +4,7 @@
 #include "core/playback_preferences.hpp"
 #include "input/controller_labels.hpp"
 #include "stream/performance_overlay.hpp"
+#include "input/menu_pair_filter.hpp"
 #include "stream/audio/AudioReorderBuffer.hpp"
 #include "stream/audio/PcmBuffer.hpp"
 #include "stream/DecodeQueuePolicy.hpp"
@@ -126,14 +127,6 @@ int main()
     // Field 5 (wire type 2) carries the profile name, as LunaNX sends it.
     assert(with_profile.find(std::string("\x2a\x14") + "dynamic-downsampling") != std::string::npos);
     assert(with_profile.size() == message.size() + 22);
-    // L3 + R3 + R1 leaves the game; two of the three or the former chord do not.
-    constexpr auto sticks = static_cast<std::uint16_t>(input::kLeftThumb | input::kRightThumb);
-    assert(!input::ExitStreamChord({input::kStart | input::kRightShoulder, 0, 255}));
-    assert(!input::ExitStreamChord({sticks}));
-    assert(!input::ExitStreamChord({static_cast<std::uint16_t>(input::kLeftThumb | input::kRightShoulder)}));
-    assert(input::ExitStreamChord({static_cast<std::uint16_t>(sticks | input::kRightShoulder)}));
-    assert(input::ExitStreamChord({static_cast<std::uint16_t>(sticks | input::kRightShoulder | input::kA)}));
-
     // Controller options: each swap is separate, the left stick Y axis flips.
     input::GamepadState face{static_cast<std::uint16_t>(input::kA | input::kX | input::kStart)};
     face.left_y = 1200;
@@ -332,11 +325,15 @@ int main()
     assert(input::ControllerFamilyFromName("Pro Controller") == ControllerFamily::Nintendo);
     assert(input::ControllerFamilyFromName("Xbox Wireless Controller") == ControllerFamily::Xbox);
     assert(input::ControllerFamilyFromVendor(0x054c) == ControllerFamily::PlayStation);
-    assert(input::ExitChordName(ControllerFamily::Xbox) == "LS + RS + RB");
-    assert(input::ExitChordName(ControllerFamily::PlayStation) == "L3 + R3 + R1");
-    assert(input::KeyboardChordName(ControllerFamily::Xbox) == "LB + LT + RB + RT");
-    assert(input::KeyboardChordName(ControllerFamily::PlayStation) == "L1 + L2 + R1 + R2");
-    assert(input::KeyboardChordName(ControllerFamily::Nintendo) == "L + ZL + R + ZR");
+    assert(input::ExitChordName(ControllerFamily::Xbox) == "View + ☰ (5 s)");
+    assert(input::ExitChordName(ControllerFamily::PlayStation) == "Share + Options (5 s)");
+    assert(input::ExitChordName(ControllerFamily::Nintendo) == "(−) + (+) (5 s)");
+    assert(input::OverlayChordName(ControllerFamily::Xbox) == "LB + RB + View");
+    assert(input::OverlayChordName(ControllerFamily::PlayStation) == "L1 + R1 + Share");
+    assert(input::OverlayChordName(ControllerFamily::Nintendo) == "L + R + (−)");
+    assert(input::KeyboardChordName(ControllerFamily::Xbox) == "View + ☰");
+    assert(input::KeyboardChordName(ControllerFamily::PlayStation) == "Share + Options");
+    assert(input::KeyboardChordName(ControllerFamily::Nintendo) == "(−) + (+)");
     assert(input::PadButtonName(ControllerFamily::PlayStation, input::PadButton::A) == "✕");
     assert(Tr("Infos techniques en jeu") != "" && TrFormat("Quitter une partie : {}", {"LS + RS + RB"}).find("RB") != std::string::npos);
     assert(LaunchStage("Preparing WebRTC and measuring Luna regions") == 1);
@@ -441,18 +438,70 @@ int main()
                 assert(qr.dark[y * qr.size + x] == 0);
     assert(ui::MakeDeviceQr("http://insecure").size == 0);
 
-    PerformanceOverlay overlay;
-    input::GamepadState pad{};
-    pad.buttons = input::kLeftThumb;
-    assert(overlay.Update(pad).buttons == input::kLeftThumb);
-    pad.buttons |= input::kRightThumb;
-    assert(overlay.Update(pad).buttons == 0 && overlay.Visible());
-    assert(overlay.Update(pad).buttons == 0 && overlay.Visible());
-    pad.buttons = input::kRightThumb;
-    assert(overlay.Update(pad).buttons == 0 && overlay.Visible());
-    overlay.Update({});
-    pad.buttons |= input::kLeftThumb;
-    assert(overlay.Update(pad).buttons == 0 && !overlay.Visible());
+    // LB + RB + View: the technical info, the three kept from the game until
+    // let go. View + Menu held 5 seconds: leave once; they still reach the
+    // session, which opens the keyboard when they are let go sooner.
+    {
+        using OverlayClock = PerformanceOverlay::Clock;
+        const auto t0 = OverlayClock::time_point {} + std::chrono::hours(1);
+        PerformanceOverlay overlay;
+        input::GamepadState pad{};
+        pad.buttons = input::kLeftShoulder | input::kRightShoulder;
+        assert(overlay.Update(pad, t0).buttons == pad.buttons && !overlay.Visible());
+        pad.buttons = input::kLeftShoulder | input::kRightShoulder | input::kBack | input::kA;
+        assert(overlay.Update(pad, t0).buttons == input::kA && overlay.Visible());
+        pad.buttons = input::kLeftShoulder;
+        assert(overlay.Update(pad, t0).buttons == 0 && overlay.Visible());
+        assert(overlay.Update({}, t0).buttons == 0);
+        pad.buttons = input::kBack;
+        assert(overlay.Update(pad, t0).buttons == input::kBack && overlay.Visible());
+        overlay.Update({}, t0);
+        // Again: hidden.
+        pad.buttons = input::kLeftShoulder | input::kRightShoulder | input::kBack;
+        assert(overlay.Update(pad, t0).buttons == 0 && !overlay.Visible());
+        overlay.Update({}, t0);
+        // View + Menu: through, and a leave after 5 seconds only, once.
+        pad.buttons = input::kBack | input::kStart;
+        assert(overlay.Update(pad, t0 + std::chrono::seconds(10)).buttons == pad.buttons && !overlay.Visible());
+        assert(!overlay.TakeLeave(t0 + std::chrono::milliseconds(14900)));
+        assert(overlay.TakeLeave(t0 + std::chrono::seconds(15)) && !overlay.Visible());
+        assert(!overlay.TakeLeave(t0 + std::chrono::seconds(16)));
+        assert(overlay.Update(pad, t0 + std::chrono::seconds(16)).buttons == pad.buttons);
+        assert(!overlay.TakeLeave(t0 + std::chrono::seconds(30)));
+        // Let go before 5 seconds: no leave.
+        overlay.Update({}, t0 + std::chrono::seconds(31));
+        overlay.Update(pad, t0 + std::chrono::seconds(32));
+        overlay.Update({}, t0 + std::chrono::seconds(36));
+        assert(!overlay.TakeLeave(t0 + std::chrono::seconds(40)));
+    }
+
+    // View and Menu wait for each other before reaching the game: together,
+    // never; alone, a moment late, or as a short tap when let go sooner.
+    {
+        using input::MenuPairFilter;
+        const auto t0 = MenuPairFilter::Clock::time_point {} + std::chrono::hours(1);
+        const auto ms = [&](int n) { return t0 + std::chrono::milliseconds(n); };
+        MenuPairFilter filter;
+        const std::uint16_t menu = input::kStart, view = input::kBack, a = input::kA;
+        assert(filter.Filter(menu | a, ms(0), false) == a && filter.Waiting());
+        assert(filter.Filter(menu | a, ms(50), false) == a);
+        assert(filter.Filter(menu, ms(100), false) == menu && !filter.Waiting());
+        assert(filter.Filter(0, ms(200), false) == 0);
+        // A tap.
+        assert(filter.Filter(view, ms(300), false) == 0);
+        assert(filter.Filter(0, ms(330), false) == view && filter.Waiting());
+        assert(filter.Filter(0, ms(400), false) == 0 && !filter.Waiting());
+        // Together: never, until both are up.
+        assert(filter.Filter(view, ms(500), false) == 0);
+        assert(filter.Filter(view | menu, ms(540), false) == 0 && !filter.Waiting());
+        assert(filter.Filter(menu, ms(2000), false) == 0);
+        assert(filter.Filter(0, ms(2100), false) == 0);
+        assert(filter.Filter(0, ms(2200), false) == 0);
+        // Pressed while captured (the keyboard open): never.
+        assert(filter.Filter(view, ms(3000), true) == 0);
+        assert(filter.Filter(view, ms(3200), false) == 0);
+        assert(filter.Filter(0, ms(3300), false) == 0 && !filter.Waiting());
+    }
 
     luna::Game hero; hero.title = "Featured"; hero.asin = "1"; hero.image_landscape = "cover";
     luna::Game first; first.title = "Ranking"; first.asin = "2";

@@ -33,9 +33,11 @@ void ReleaseKeyboardMouse();
 // controller; a transparent one when the game hides its pointer.
 std::uint64_t GameCursorRevision();
 std::shared_ptr<const lunanx::input::CursorImage> GameCursor();
-// The on-screen keyboard of the game being played (L1 + L2 + R1 + R2):
+// The on-screen keyboard of the game being played (View + Menu):
 // nothing outside a game or while it is closed.
 std::optional<lunanx::ui::GameKeyboardView> GameKeyboard(lunanx::input::ControllerFamily family);
+// A game is open (the keyboard above is its own; otherwise the library's search).
+bool PlayingGame();
 std::uint64_t GameKeyboardRevision();
 // A finger or a click on it, in the player's pixels: phase 0 lands (false
 // when not on the keyboard), 1 moves, 2 lifts, 3 taken by the system.

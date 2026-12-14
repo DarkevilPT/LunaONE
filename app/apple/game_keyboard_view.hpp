@@ -27,4 +27,9 @@
 // Mac the player's event monitor gives the clicks to the keyboard.
 @property(nonatomic) std::function<bool(int phase, std::uint64_t finger, float x, float y, float width, float height)>
     touch;
+#if TARGET_OS_OSX
+// The Mac library: the view itself takes the clicks on the keyboard and
+// gives them to `touch` (finger 0); elsewhere they go through.
+@property(nonatomic) BOOL takesClicks;
+#endif
 @end

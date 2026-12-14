@@ -438,8 +438,11 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
 // it is labelled.
 void LunaStreamSession::UpdateGamepad()
 {
-    // While the on-screen keyboard types, the controller stays out of the game.
-    const auto held = keyboard_capture_ ? input::GamepadState {} : controller_pad_;
+    // While the on-screen keyboard types, the controller stays out of the game;
+    // View + Menu never reaches it.
+    auto held = controller_pad_;
+    held.buttons = menu_pair_.Filter(held.buttons, std::chrono::steady_clock::now(), keyboard_capture_);
+    if (keyboard_capture_) held = {};
     const auto controller = input::ApplyControllerOptions(
         held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick,
                preferences_.stick_sensitivity});
@@ -1033,6 +1036,8 @@ void LunaStreamSession::Stream(Connection& connection)
         input::GamepadState current;
         {
             std::lock_guard lock(mutex_);
+            // View or Menu waiting for the other, or a short tap ending.
+            if (menu_pair_.Waiting()) UpdateGamepad();
             current = gamepad_;
         }
         const bool changed = current != previous;

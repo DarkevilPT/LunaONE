@@ -20,7 +20,9 @@
 #include "ui/device_qr.hpp"
 #include "ui/image_url_policy.hpp"
 #include "ui/library_sections.hpp"
+#include "ui/game_keyboard.hpp"
 #include "ui/virtual_keyboard.hpp"
+#include "game_keyboard_view.hpp"
 #include "stream/launch_status.hpp"
 
 #include <algorithm>
@@ -515,8 +517,14 @@ struct SettingsCategory
     // Pane entrance: 1 deeper, 2 back, 3 another category.
     int _settingsMotion;
     NSView* _settingsView;
-    // On-screen keyboard of the search panel (L1 + L2 + R1 + R2 or LB + LT + RB + RT).
-    std::unique_ptr<lunanx::ui::VirtualKeyboard> _keyboard;
+    // The purple keyboard of the games over the search (View + Menu): while
+    // open, and until the buttons that closed it are let go (_keysCapture),
+    // it has the controller.
+    std::unique_ptr<lunanx::ui::GameKeyboard> _keys;
+    bool _keysCapture, _keysShown;
+    std::uint64_t _keysRevision;
+    LunaGameKeyboardView* _keysView;
+    lunanx::input::GamepadState _lastPad;
     // Loading screen while the catalog is read.
     bool _loading;
     std::vector<NSView*> _pulse;
@@ -526,7 +534,9 @@ struct SettingsCategory
     Device _device;
     NSTimer* _gamepadTimer;
     std::uint32_t _pad;
-    bool _padLatched, _chordHeld;
+    // View + Menu held (the keyboard once let go); Menu pressed alone, which
+    // acts once let go.
+    bool _padLatched, _chordHeld, _menuArmed;
     std::uint32_t _shoulders;
     int _repeatMove;
     NSTimeInterval _repeatAt;
@@ -658,8 +668,6 @@ struct SettingsCategory
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 self->_device = Device::Gamepad;
                 self->_panelField = [NSTextField textFieldWithString:@"Sonic"];
-                self->_keyboard = std::make_unique<lunanx::ui::VirtualKeyboard>(lunanx::UiLanguage());
-                self->_keyboard->Move(0, 1);
                 [self openPanel:Label("Rechercher un jeu") rows:@[Button(Label("Annuler"), ^{ [self closePanel]; }),
                     Button(Label("Clavier"), ^{}), Button(Label("Rechercher"), ^{})]
                            back:^{ [self closePanel]; }];
@@ -667,8 +675,18 @@ struct SettingsCategory
                 self->_panelField.action = @selector(submitSearch:);
                 self->_panelField.cell.sendsActionOnEndEditing = NO;
                 [self editField];
-                // Three on-screen keys, as a controller would press them.
-                for (int i = 0; i < 3; ++i) [self keyboardMove:Move::Activate];
+                [self openKeyboard];
+                // Down, then three on-screen keys, as a controller would press them.
+                lunanx::input::GamepadState down {}, a {}, none {};
+                down.buttons = lunanx::input::kDpadDown;
+                a.buttons = lunanx::input::kA;
+                [self feedKeys:down];
+                [self feedKeys:none];
+                for (int i = 0; i < 3; ++i)
+                {
+                    [self feedKeys:a];
+                    [self feedKeys:none];
+                }
             });
     }
 }
@@ -1934,19 +1952,15 @@ struct SettingsCategory
     NSMutableArray* buttons = [NSMutableArray arrayWithObject:Button(Label("Annuler"), ^{ [self closePanel]; })];
     if (keyboard)
         [buttons addObject:Button(Label("Clavier"), ^{
-            if (self->_keyboard) self->_keyboard.reset();
-            else self->_keyboard = std::make_unique<lunanx::ui::VirtualKeyboard>(lunanx::UiLanguage());
+            if ([self keyboardOpen]) [self closeKeyboard];
+            else [self openKeyboard];
             [self renderPanel];
         })];
     [buttons addObject:Button(Label("Rechercher"), ^{ [self submitSearch:nil]; })];
     [self openPanel:Label("Rechercher un jeu") rows:buttons back:^{ [self closePanel]; }];
     [self editField];
     // With a controller in hand, the search opens with the keyboard.
-    if (keyboard && _device == Device::Gamepad)
-    {
-        _keyboard = std::make_unique<lunanx::ui::VirtualKeyboard>(lunanx::UiLanguage());
-        [self renderPanel];
-    }
+    if (keyboard && _device == Device::Gamepad) [self openKeyboard];
 }
 
 // Puts the typing focus in the search field, caret at the end, in white.
@@ -1970,6 +1984,12 @@ struct SettingsCategory
     }
     [self closePanel];
     [self search:query];
+}
+
+// Typed on the Mac's keyboard: the purple keyboard's line shows it too.
+- (void)controlTextDidChange:(NSNotification*)notification
+{
+    [self showKeys];
 }
 
 - (BOOL)control:(NSControl*)control textView:(NSTextView*)textView doCommandBySelector:(SEL)command
@@ -2501,7 +2521,7 @@ struct SettingsCategory
 
 - (void)closePanel
 {
-    _keyboard.reset();
+    [self closeKeyboard];
     _panelRows = nil;
     _panelTitle = nil;
     _panelBack = nil;
@@ -2538,10 +2558,13 @@ struct SettingsCategory
     shade.clicked = ^(NSInteger) { LunaCatalog* catalog = weak; if (catalog && catalog->_panelBack) catalog->_panelBack(); };
     _panelView = shade;
 
-    if (!_panelField) _keyboard.reset();
+    if (!_panelField) [self closeKeyboard];
     const bool editing = [_window.firstResponder isKindOfClass:NSText.class];
-    const CGFloat width = _keyboard ? 900 : 640, inner = width - 56, limit = _keyboard ? 680 : 600;
-    const CGFloat fieldHeight = _panelField ? 62 + [self keyboardHeight] : 0;
+    // With the purple keyboard, the card stays at the top, above it.
+    const bool keyboard = [self keyboardOpen];
+    _keysShown = keyboard;
+    const CGFloat width = 640, inner = width - 56, limit = 600;
+    const CGFloat fieldHeight = _panelField ? 62 : 0;
     NSMutableArray<NSNumber*>* buttons = [NSMutableArray new];
     for (NSUInteger i = 0; i < _panelRows.count; ++i)
         if (_panelRows[i].kind == 4) [buttons addObject:@(i)];
@@ -2563,7 +2586,7 @@ struct SettingsCategory
     while (last < static_cast<NSInteger>(_panelRows.count) && fits(_panelFirst, last))
         height += [self panelHeight:_panelRows[last++] width:inner];
     const CGFloat cardHeight = 84 + fieldHeight + height + bar + 18;
-    const CGFloat left = (_width - width) / 2, top = std::max<CGFloat>(12, (720 - cardHeight) / 2);
+    const CGFloat left = (_width - width) / 2, top = keyboard ? 12 : std::max<CGFloat>(12, (720 - cardHeight) / 2);
     auto card = [self control:[self x:left y:top w:width h:cardHeight] in:shade clicked:^(NSInteger) {}];
     [self paint:card color:0xff1a1530 radius:22 stroke:1 strokeColor:0x668e80a6];
     [self put:[self label:_panelTitle size:24 color:kText bold:YES] in:card frame:[self local:28 y:22 w:inner h:40]];
@@ -2592,7 +2615,6 @@ struct SettingsCategory
         _panelField.frame = NSMakeRect(16 * _scale, (box.bounds.size.height - textHeight) / 2,
                                        box.bounds.size.width - 32 * _scale, textHeight);
         [box addSubview:_panelField];
-        if (_keyboard) [self renderKeyboardIn:card width:width y:y + 62];
         y += fieldHeight;
         // Rebuilding the panel must not take the typing focus away.
         if (editing) [self editField];
@@ -2657,106 +2679,157 @@ struct SettingsCategory
         strokeColor:focused ? kViolet : kRing];
         [self put:label in:control frame:control.bounds];
     }
+    if (keyboard)
+    {
+        if (!_keysView)
+        {
+            _keysView = [[LunaGameKeyboardView alloc] initWithFrame:NSZeroRect];
+            _keysView.takesClicks = YES;
+            _keysView.touch = [weak](int phase, std::uint64_t finger, float x, float y, float w, float h) {
+                LunaCatalog* catalog = weak;
+                if (!catalog || !catalog->_keys) return false;
+                std::vector<lunanx::ui::TypedKey> typed;
+                bool hit = true;
+                switch (phase)
+                {
+                case 0: hit = catalog->_keys->TouchDown(finger, x, y, w, h, 76, std::chrono::steady_clock::now(), typed); break;
+                case 1: catalog->_keys->TouchMove(finger, x, y, w, h, 76); break;
+                case 2: catalog->_keys->TouchUp(finger, x, y, w, h, 76); break;
+                default: catalog->_keys->TouchCancel(finger); break;
+                }
+                [catalog usedDevice:Device::Mouse];
+                [catalog typed:typed];
+                [catalog keepKeyboardLook];
+                [catalog refreshKeys];
+                return hit;
+            };
+        }
+        _keysView.frame = shade.bounds;
+        [shade addSubview:_keysView];
+        [self showKeys];
+    }
 }
 
-// L1 + L2 + R1 + R2: shows or hides the keyboard, opening the search first.
+// View + Menu: shows or hides the keyboard, opening the search first.
 - (void)toggleKeyboard
 {
     if (!_client || _busy || _loading) return;
-    if (!lunanx::LoadPlaybackPreferences().virtual_keyboard && !_keyboard) return;
+    if (!lunanx::LoadPlaybackPreferences().virtual_keyboard && ![self keyboardOpen]) return;
     if (!_panelField)
     {
         [self showSearch];
         if (!_panelField) return;
-        _keyboard = std::make_unique<lunanx::ui::VirtualKeyboard>(lunanx::UiLanguage());
+        if (![self keyboardOpen]) [self openKeyboard];
     }
-    else if (_keyboard) _keyboard.reset();
-    else _keyboard = std::make_unique<lunanx::ui::VirtualKeyboard>(lunanx::UiLanguage());
-    lunanx::LogRuntimeEvent("ui", "virtual_keyboard", _keyboard ? "shown" : "hidden");
+    else if ([self keyboardOpen]) [self closeKeyboard];
+    else [self openKeyboard];
+    lunanx::LogRuntimeEvent("ui", "virtual_keyboard", [self keyboardOpen] ? "shown" : "hidden");
     [self renderPanel];
 }
 
-- (void)keyboardMove:(Move)move
+- (BOOL)keyboardOpen
 {
+    return _keys && _keys->Open();
+}
+
+- (void)openKeyboard
+{
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    // In the interface language, which the market may have changed.
+    _keys = std::make_unique<lunanx::ui::GameKeyboard>(lunanx::UiLanguage());
+    _keys->SetLook({preferences.keyboard_size, preferences.keyboard_opacity, preferences.keyboard_x,
+                    preferences.keyboard_y});
+    // Opened by a button still held: it waits until it is let go.
+    _keys->Toggle();
+    std::vector<lunanx::ui::TypedKey> none;
+    _keysCapture = _keys->Update(
+        lunanx::input::ApplyControllerOptions(_lastPad, {preferences.swap_ab, preferences.swap_xy}),
+        std::chrono::steady_clock::now(), none);
+    _keysRevision = _keys->Revision();
+    [self renderPanel];
+}
+
+- (void)closeKeyboard
+{
+    if (_keys) _keys->Close();
+}
+
+// A controller state for the keyboard, as pollGamepad gives it.
+- (void)feedKeys:(const lunanx::input::GamepadState&)pad
+{
+    if (!_keys) return;
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    std::vector<lunanx::ui::TypedKey> typed;
+    _keysCapture = _keys->Update(lunanx::input::ApplyControllerOptions(pad, {preferences.swap_ab, preferences.swap_xy}),
+                                 std::chrono::steady_clock::now(), typed);
+    [self typed:typed];
+    [self keepKeyboardLook];
+    [self refreshKeys];
+}
+
+// What the keyboard typed goes into the search field; Enter searches.
+- (void)typed:(const std::vector<lunanx::ui::TypedKey>&)typed
+{
+    if (typed.empty() || !_panelField) return;
     std::string text = _panelField.stringValue.UTF8String ?: "";
-    switch (move)
+    for (const auto& key : typed)
     {
-    case Move::Left: _keyboard->Move(-1, 0); break;
-    case Move::Right: _keyboard->Move(1, 0); break;
-    case Move::Up: _keyboard->Move(0, -1); break;
-    case Move::Down: _keyboard->Move(0, 1); break;
-    case Move::Search: _keyboard->ToggleShift(); break;
-    case Move::Space: text += ' '; break;
-    case Move::Activate:
-        if (_keyboard->Press(text))
+        if (key.key == "Enter")
         {
+            // The keyboard closed itself; the games found can be chosen.
             _panelField.stringValue = Text(text);
             [self submitSearch:nil];
+            if (_panelRows) [self renderPanel];
             return;
         }
-        break;
-    case Move::Back:
-        // Delete, or hide the keyboard once the field is empty.
-        if (text.empty()) _keyboard.reset();
-        else lunanx::ui::VirtualKeyboard::Backspace(text);
-        break;
-    case Move::Menu:
-        [self submitSearch:nil];
-        return;
-    default: return;
+        if (key.key != "Backspace") text += key.key;
+        else if (!text.empty()) lunanx::ui::VirtualKeyboard::Backspace(text);
+        // Delete once the field is empty: the keyboard hides.
+        else [self closeKeyboard];
     }
     _panelField.stringValue = Text(text);
     [self renderPanel];
 }
 
-- (CGFloat)keyboardHeight
+// Its size, opacity or place changed: kept in the settings.
+- (void)keepKeyboardLook
 {
-    return _keyboard ? _keyboard->Rows().size() * 56 + 44 : 0;
+    if (!_keys || !_keys->TakeLookChanged()) return;
+    const auto look = _keys->Look();
+    auto preferences = lunanx::LoadPlaybackPreferences();
+    preferences.keyboard_size = look.size;
+    preferences.keyboard_opacity = look.opacity;
+    preferences.keyboard_x = look.x;
+    preferences.keyboard_y = look.y;
+    lunanx::SavePlaybackPreferences(preferences);
 }
 
-- (void)renderKeyboardIn:(NSView*)card width:(CGFloat)width y:(CGFloat)y
+// Draws the keyboard again when it changed; the whole panel when it opened
+// or closed.
+- (void)refreshKeys
 {
-    const auto& rows = _keyboard->Rows();
-    const CGFloat unit = 64, gap = 6, height = 50;
-    __weak LunaCatalog* weak = self;
-    for (std::size_t r = 0; r < rows.size(); ++r)
+    if (!_keys) return;
+    if ([self keyboardOpen] != _keysShown)
     {
-        int units = 0;
-        for (const auto& key : rows[r]) units += key.span;
-        CGFloat x = (width - (units * unit - gap)) / 2;
-        for (std::size_t c = 0; c < rows[r].size(); ++c)
-        {
-            const auto& key = rows[r][c];
-            const CGFloat keyWidth = key.span * unit - gap;
-            auto control = [self control:[self local:x y:y w:keyWidth h:height] in:card clicked:^(NSInteger) {
-                LunaCatalog* catalog = weak;
-                if (!catalog || !catalog->_keyboard) return;
-                catalog->_keyboard->Focus(r, c);
-                [catalog keyboardMove:Move::Activate];
-            }];
-            const bool focused = r == _keyboard->Row() && c == _keyboard->Column();
-            const bool active = key.kind == lunanx::ui::KeyKind::Shift && _keyboard->Shifted();
-            [self paint:control color:focused ? kFocus : active ? 0xff3a2c66 : kCard radius:10 stroke:focused ? 2 : 0
-            strokeColor:kViolet];
-            auto label = [self label:Text(key.label) size:key.span > 1 ? 16 : 20 color:kText bold:YES];
-            label.alignment = NSTextAlignmentCenter;
-            [self put:label in:control frame:control.bounds];
-            x += key.span * unit;
-        }
-        y += height + gap;
+        _keysRevision = _keys->Revision();
+        [self renderPanel];
     }
-    using lunanx::input::PadButton;
-    const bool swapped = lunanx::LoadPlaybackPreferences().swap_ab;
-    GCController* controller = lunaone::apple::ActiveGamepad();
-    const auto name = [&](PadButton button) { return lunaone::apple::ButtonLabel(controller, button) + "  "; };
-    const std::string hint = name(swapped ? PadButton::B : PadButton::A) + lunanx::Tr("Saisir") + "    " +
-        name(swapped ? PadButton::A : PadButton::B) + lunanx::Tr("Effacer") + "    " + name(PadButton::X) +
-        lunanx::Tr("Espace") + "    " + name(PadButton::Y) + lunanx::Tr("Maj") + "    " + name(PadButton::Menu) +
-        lunanx::Tr("Valider") + "    " + lunanx::input::KeyboardChordName(lunaone::apple::ControllerFamilyOf(controller)) +
-        "  " + lunanx::Tr("Masquer le clavier");
-    auto label = [self label:Text(hint) size:13 color:kSecondary bold:NO];
-    label.alignment = NSTextAlignmentCenter;
-    [self put:label in:card frame:[self local:20 y:y + 4 w:width - 40 h:30]];
+    else if (_keys->Revision() != _keysRevision)
+    {
+        _keysRevision = _keys->Revision();
+        [self showKeys];
+    }
+}
+
+- (void)showKeys
+{
+    if (!_keysView || ![self keyboardOpen]) return;
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    auto view = _keys->View(lunaone::apple::ControllerFamilyOf(lunaone::apple::ActiveGamepad()), preferences.swap_ab,
+                            preferences.swap_xy);
+    // The search, also typed on the Mac's keyboard.
+    view.text = _panelField.stringValue.UTF8String ?: "";
+    [_keysView showKeyboard:view];
 }
 
 - (void)panelMove:(Move)move
@@ -2890,8 +2963,7 @@ struct SettingsCategory
 {
     if (_panelRows)
     {
-        if (_keyboard && _panelField) [self keyboardMove:move];
-        else [self panelMove:move];
+        [self panelMove:move];
         return;
     }
     if (_settings)
@@ -2990,17 +3062,27 @@ struct SettingsCategory
 // controller, and this timer does not run while a game is open.
 - (void)pollGamepad
 {
+    const auto steady = std::chrono::steady_clock::now();
+    if (_keys)
+    {
+        // The hint back after a size or opacity change; a held click moves it.
+        _keys->Hold(steady);
+        [self refreshKeys];
+    }
     GCController* controller = NSApp.isActive ? lunaone::apple::ActiveGamepad() : nil;
     if (!controller)
     {
         _pad = 0;
         _shoulders = 0;
-        _chordHeld = false;
+        _chordHeld = _menuArmed = false;
+        _lastPad = {};
         return;
     }
     GCExtendedGamepad* pad = controller.extendedGamepad;
     const auto full = lunaone::apple::ReadGamepad(pad);
-    const bool swapped = lunanx::LoadPlaybackPreferences().swap_ab;
+    _lastPad = full;
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    const bool swapped = preferences.swap_ab;
     enum : std::uint32_t { kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kA = 16, kB = 32, kMenu = 64, kY = 128, kX = 256 };
     std::uint32_t state = 0;
     const auto set = [&](bool on, std::uint32_t bit) { if (on) state |= bit; };
@@ -3014,10 +3096,20 @@ struct SettingsCategory
     set(pad.buttonY.isPressed, kY);
     set(pad.buttonX.isPressed, kX);
     // Shoulders and triggers: L1 and R1 alone change the section when they
-    // are released; the four together show or hide the keyboard.
+    // are released.
     const std::uint32_t shoulders = (full.buttons & lunanx::input::kLeftShoulder ? 1u : 0u) |
                                     (full.buttons & lunanx::input::kRightShoulder ? 2u : 0u) |
                                     (full.left_trigger >= 128 ? 4u : 0u) | (full.right_trigger >= 128 ? 8u : 0u);
+    // The purple keyboard has the controller, as in a game.
+    if ([self keyboardOpen] || _keysCapture)
+    {
+        if (full.buttons || full.left_trigger || full.right_trigger) [self usedDevice:Device::Gamepad];
+        [self feedKeys:full];
+        _pad = state;
+        _shoulders = 0;
+        _chordHeld = _menuArmed = false;
+        if (_keysCapture) return;
+    }
     if (_padLatched)
     {
         _padLatched = state != 0 || shoulders != 0;
@@ -3025,21 +3117,31 @@ struct SettingsCategory
         _shoulders = 0;
         return;
     }
+    // View + Menu: the search with the keyboard once both are let go. Menu
+    // alone acts when let go, so that it does not open the menu first.
     if (lunanx::ui::VirtualKeyboardChord(full) && !_chordHeld)
     {
         _chordHeld = true;
+        _menuArmed = false;
         [self usedDevice:Device::Gamepad];
+    }
+    if (_chordHeld)
+    {
+        _pad = state;
+        _shoulders = 0;
+        if (full.buttons & (lunanx::input::kBack | lunanx::input::kStart)) return;
+        _chordHeld = false;
         [self toggleKeyboard];
+        _padLatched = state != 0 || shoulders != 0;
+        return;
     }
     if (shoulders)
         _shoulders |= shoulders;
     else if (_shoulders)
     {
         const auto gesture = _shoulders;
-        const bool chord = _chordHeld;
         _shoulders = 0;
-        _chordHeld = false;
-        if (!chord && (gesture == 1 || gesture == 2))
+        if (gesture == 1 || gesture == 2)
         {
             [self usedDevice:Device::Gamepad];
             [self navigate:gesture == 1 ? Move::PreviousSection : Move::NextSection];
@@ -3047,7 +3149,15 @@ struct SettingsCategory
     }
     const std::uint32_t pressed = state & ~_pad;
     _pad = state;
-    if (_chordHeld) return;
+    if (pressed & kMenu) _menuArmed = state == kMenu;
+    else if (pressed) _menuArmed = false;
+    if (_menuArmed && !(state & kMenu))
+    {
+        _menuArmed = false;
+        [self usedDevice:Device::Gamepad];
+        [self navigate:Move::Menu];
+        return;
+    }
     const NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
     const std::pair<std::uint32_t, Move> directions[] = {
         {kUp, Move::Up}, {kDown, Move::Down}, {kLeft, Move::Left}, {kRight, Move::Right}};
@@ -3067,7 +3177,7 @@ struct SettingsCategory
         }
     }
     const std::pair<std::uint32_t, Move> buttons[] = {
-        {kA, Move::Activate}, {kB, Move::Back}, {kMenu, Move::Menu}, {kY, Move::Search}, {kX, Move::Space}};
+        {kA, Move::Activate}, {kB, Move::Back}, {kY, Move::Search}, {kX, Move::Space}};
     for (const auto& [bit, move] : buttons)
         if (pressed & bit)
         {

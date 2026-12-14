@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The on-screen keyboard during a game: L1 + L2 + R1 + R2 (LB + LT + RB + RT)
-// shows it over the picture, in the layout of the interface language. The
+// The on-screen keyboard during a game: Select + Start (View + Menu, − and +,
+// Share + Options) pressed briefly shows it over the picture, in the layout of the interface language. The
 // controller then types instead of playing: each key goes to the game as a
 // key of a real keyboard, for a name or a message. A finger or a click types
 // too. Its size, its opacity and its place are settings, also changed in the
@@ -114,9 +114,9 @@ class GameKeyboard
     // true when the game must not get it: while the keyboard is open, and
     // until every button that opened or closed it is let go. The keys typed
     // are added to `typed`. A types the focused key, B deletes, X adds a
-    // space, Y switches the capitals, L3 the symbols, Menu sends Enter and
-    // closes, View closes; LB and RB make it more or less transparent, LT
-    // and RT smaller or larger, when pressed alone and let go.
+    // space, Y switches the capitals, L3 the symbols; pressed alone and let
+    // go, Menu sends Enter and closes, View closes, LB and RB make it more or
+    // less transparent, LT and RT smaller or larger.
     bool Update(const input::GamepadState& pad, Clock::time_point now, std::vector<TypedKey>& typed);
 
     // Fingers and clicks, in a view of width × height, `max_unit` as given to
@@ -174,11 +174,13 @@ class GameKeyboard
     std::string text_;
     std::uint64_t revision_ = 0;
     std::uint32_t previous_ = 0;
+    // View + Menu held since chord_since_, until both are let go.
     bool chord_held_ = false;
+    Clock::time_point chord_since_ {};
     // After opening or closing: wait until the controller is let go.
     bool latched_ = false;
-    // LB, RB, LT or RT pressed alone: it acts when let go, unless another
-    // button joined it (L1 + L2 + R1 + R2 closes the keyboard).
+    // LB, RB, LT, RT, View or Menu pressed alone: it acts when let go, unless
+    // another button joined it (View + Menu closes the keyboard).
     std::uint32_t armed_ = 0;
     std::uint32_t repeat_bit_ = 0;
     Clock::time_point repeat_at_ {};

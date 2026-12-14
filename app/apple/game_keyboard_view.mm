@@ -28,10 +28,33 @@
 }
 
 // The player's event monitor gives clicks to the keyboard (TouchKeyboard):
-// the view itself lets every click through.
+// the view itself lets every click through, unless it takes them (the library).
 - (NSView*)hitTest:(NSPoint)point
 {
-    return nil;
+    if (!self.takesClicks || self.hidden) return nil;
+    return [self onKeyboard:[self convertPoint:point fromView:self.superview]] ? self : nil;
+}
+
+- (void)click:(NSEvent*)event phase:(int)phase
+{
+    if (!self.touch) return;
+    const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    self.touch(phase, 0, point.x, point.y, self.bounds.size.width, self.bounds.size.height);
+}
+
+- (void)mouseDown:(NSEvent*)event
+{
+    [self click:event phase:0];
+}
+
+- (void)mouseDragged:(NSEvent*)event
+{
+    [self click:event phase:1];
+}
+
+- (void)mouseUp:(NSEvent*)event
+{
+    [self click:event phase:2];
 }
 #else
 - (instancetype)initWithFrame:(CGRect)frame

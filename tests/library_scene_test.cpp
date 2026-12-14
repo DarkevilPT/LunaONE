@@ -97,19 +97,32 @@ int main()
     paints = scene.Draw(1280, 720);
     assert(HasText(paints, "2 / 2") && HasText(paints, "Jeu 11"));
     // Hints name the PlayStation buttons.
-    assert(HasText(paints, "L1 + L2 + R1 + R2") && HasText(paints, "L3 + R3 + R1"));
+    assert(HasText(paints, "Share + Options  Clavier") && HasText(paints, "Share + Options (5 s)"));
 
-    // L1 + L2 + R1 + R2 opens the search with the keyboard; ✕ types.
+    // Share + Options, once let go, opens the search with the purple keyboard
+    // of the games; ✕ types.
     pad = {};
-    pad.buttons = input::kLeftShoulder | input::kRightShoulder;
-    pad.left_trigger = pad.right_trigger = 255;
+    pad.buttons = input::kBack | input::kStart;
     scene.Gamepad(&pad, input::ControllerFamily::PlayStation);
+    assert(!scene.PanelOpen());
     pad = {};
     scene.Gamepad(&pad, input::ControllerFamily::PlayStation);
-    assert(scene.PanelOpen() && scene.KeyboardShown());
+    assert(scene.PanelOpen() && scene.KeyboardShown() && !scene.SettingsOpen());
     press(input::kA);
     press(input::kA);
     assert(scene.SearchText() == "aa" && scene.PanelOpen());
+    // Drawn as in a game: its keys, the search in its line, its icons as paths.
+    paints = scene.Draw(1280, 720);
+    assert(HasText(paints, "aa|") && HasText(paints, "@#&") && HasText(paints, "Rechercher un jeu"));
+    assert(std::ranges::any_of(paints, [](const auto& paint) { return paint.kind == ui::Paint::Kind::Path; }));
+    // A click on a key types it.
+    const auto key_a = std::ranges::find_if(paints, [](const auto& paint) {
+        return paint.kind == ui::Paint::Kind::Text && paint.text == "a";
+    });
+    assert(key_a != paints.end());
+    scene.Click(key_a->box.x + key_a->box.w / 2, key_a->box.y + key_a->box.h / 2, 1);
+    assert(scene.SearchText() == "aaa" && scene.KeyboardShown());
+    press(input::kB);
     // ○ deletes, then hides the keyboard once the field is empty.
     press(input::kB);
     press(input::kB);
@@ -158,7 +171,7 @@ int main()
     host.touch = false;
     for (int i = 0; i < 4; ++i) scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
     paints = scene.Draw(1280, 720);
-    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V1.6") &&
+    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V1.7") &&
            HasText(paints, "Projet non affilié à Amazon ni à Amazon Luna."));
     assert(scene.Escape() && !scene.SettingsOpen());
     // The text size setting: every text larger, and measured as drawn.

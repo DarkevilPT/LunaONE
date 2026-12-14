@@ -51,14 +51,6 @@ struct GamepadState
     bool operator!=(const GamepadState& other) const { return !(*this == other); }
 };
 
-// Both stick buttons (L3 + R3) held with the right shoulder (R1): leaves the
-// game and returns to LunaONE. Games hardly ever ask for these three together.
-constexpr bool ExitStreamChord(const GamepadState& gamepad)
-{
-    constexpr auto buttons = kLeftThumb | kRightThumb | kRightShoulder;
-    return (gamepad.buttons & buttons) == buttons;
-}
-
 // Controller settings. Luna expects the Xbox layout (A at the bottom, B on the
 // right, X on the left, Y at the top); the swaps suit controllers labelled
 // the other way round, such as Nintendo's.

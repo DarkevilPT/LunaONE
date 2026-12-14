@@ -519,6 +519,12 @@ std::optional<lunanx::ui::GameKeyboardView> GameKeyboard(lunanx::input::Controll
     return active_session->Keyboard();
 }
 
+bool PlayingGame()
+{
+    std::lock_guard lock(session_mutex);
+    return active_session != nullptr;
+}
+
 std::uint64_t GameKeyboardRevision()
 {
     std::lock_guard lock(session_mutex);
@@ -612,8 +618,10 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
                 keys.swap(pending_keys);
                 mouse.swap(pending_mouse);
             }
-            if (lunanx::input::ExitStreamChord(sent_input)) break;
-            session.SetGamepad(overlay.Update(sent_input));
+            // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+            const auto sent = overlay.Update(sent_input);
+            if (overlay.TakeLeave()) break;
+            session.SetGamepad(sent);
             // The keyboard: a controller of its own, or keys; Space + Escape leaves.
             bool leave = false;
             for (const auto& [key, location, down] : keys)

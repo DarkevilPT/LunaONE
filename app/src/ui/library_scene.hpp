@@ -11,6 +11,7 @@
 #include "input/controller_labels.hpp"
 #include "input/luna_input_encoder.hpp"
 #include "luna/luna_client.hpp"
+#include "ui/game_keyboard.hpp"
 #include "ui/virtual_keyboard.hpp"
 
 #include <atomic>
@@ -47,8 +48,10 @@ struct Paint
     // sign-in screen's violet, deepening to night blue (#3a1f9a, #1b1150 at
     // 55 %, #0c0820) from the top left, with two soft glows: #7c4dff at 44 %
     // around (82 %, 18 %), radius 45 % of the width, and #b06bff at 25 %
-    // around (8 %, 92 %), radius 40 %.
-    enum class Kind { Rect, Text, Image, Icon, Shade, Backdrop } kind = Kind::Rect;
+    // around (8 %, 92 %), radius 40 %. Path: `points` joined by straight
+    // lines, filled with `color` when closed, its edge `stroke` wide in
+    // `stroke_color` (the on-screen keyboard's icons).
+    enum class Kind { Rect, Text, Image, Icon, Shade, Backdrop, Path } kind = Kind::Rect;
     Box box;
     // Rect fill, text colour or icon stroke, as 0xAARRGGBB.
     std::uint32_t color = 0;
@@ -68,6 +71,9 @@ struct Paint
     float opacity = 1;
     // Image: whole picture inside the box instead of filling it.
     bool fit = false;
+    // Path: its corners, and whether the last one joins the first.
+    std::vector<Point> points;
+    bool closed = true;
 };
 
 // LibraryScreen.Icon in a 24 × 24 grid, as polylines stroked 1.85 wide.
@@ -120,11 +126,13 @@ class SceneHost
     // The interface larger on a small screen (an iPhone, a handheld): the
     // whole layout, as far as the screen's height allows, then the text.
     virtual float InterfaceScale() { return 1; }
-    // The buttons that leave a game, for the hints: L3 + R3 + RB unless the
-    // device has its own (a handheld without sticks).
+    // The buttons that leave a game, for the hints: View + Menu held 5 s, as the
+    // device names them (a handheld adds its MENU).
     virtual std::string ExitShortcut(input::ControllerFamily family) { return input::ExitChordName(family); }
     // The buttons for the technical info in game, for the hints.
     virtual std::string OverlayShortcut(input::ControllerFamily family) { return input::OverlayChordName(family); }
+    // The buttons for the on-screen keyboard, in game and in the library.
+    virtual std::string KeyboardShortcut(input::ControllerFamily family) { return input::KeyboardChordName(family); }
     virtual bool Fullscreen() = 0;
     virtual void SetFullscreen(bool fullscreen) = 0;
     virtual void OpenUrl(const std::string& address) = 0;
@@ -150,7 +158,7 @@ class LibraryScene
     // State seen by tests.
     bool PanelOpen() const { return panel_; }
     bool SettingsOpen() const { return settings_; }
-    bool KeyboardShown() const { return keyboard_ != nullptr; }
+    bool KeyboardShown() const { return KeyboardOpen(); }
     std::size_t Selected() const { return selected_; }
     const std::string& SearchText() const { return field_text_; }
     std::vector<Paint> Draw(float width, float height);
@@ -228,7 +236,10 @@ class LibraryScene
     void DrawCovers();
     void DrawDetails();
     void DrawPanel();
-    void DrawKeyboard(float left, float top, float width);
+    // The purple keyboard of the games over the search, at its place, size
+    // and opacity from the settings.
+    void DrawGameKeyboard();
+    float KeyboardUnit() const { return 76 * scale_; }
     void Pill(Box box, const std::string& title, bool primary, bool focused, std::function<void()> action);
     void LoginButton(float y, const std::string& title, bool primary, std::function<void()> action, float x = 88,
                      float w = 480);
@@ -243,8 +254,14 @@ class LibraryScene
     void LibraryMove(Move move);
     void LoginMove(Move move);
     void PanelMove(Move move);
-    void KeyboardMove(Move move);
     void ToggleKeyboard();
+    bool KeyboardOpen() const { return keys_ && keys_->Open(); }
+    void OpenKeyboard();
+    void CloseKeyboard();
+    // What the keyboard typed goes into the search field; Enter searches.
+    void Typed(const std::vector<TypedKey>& typed);
+    // Its size, opacity or place changed: kept in the settings.
+    void KeepKeyboardLook();
     void SetTrack(float offset, bool animated);
     float TrackOffset() const;
     void FollowSelection(bool immediate);
@@ -332,7 +349,11 @@ class LibraryScene
     std::function<void()> panel_back_;
     bool field_ = false, field_focused_ = false;
     std::string field_text_;
-    std::unique_ptr<VirtualKeyboard> keyboard_;
+    // The keyboard of the games: while open, and until the buttons that closed
+    // it are let go (keys_capture_), it has the controller.
+    std::unique_ptr<GameKeyboard> keys_;
+    bool keys_capture_ = false;
+    std::uint64_t keys_revision_ = 0;
     bool checking_updates_ = false;
 
     // Settings screen: column 0 categories, 1 rows, 2 values of a row.
@@ -346,7 +367,11 @@ class LibraryScene
     // Controller.
     input::ControllerFamily family_ = input::ControllerFamily::Xbox;
     std::uint32_t pad_ = 0, shoulders_ = 0;
-    bool latched_ = false, chord_held_ = false;
+    // The controller as last read, for the keyboard opening meanwhile.
+    input::GamepadState last_pad_;
+    // View + Menu held (the keyboard once let go); Menu pressed alone, which
+    // acts once let go.
+    bool latched_ = false, chord_held_ = false, menu_armed_ = false;
     int repeat_move_ = 0;
     Clock::time_point repeat_at_ {};
 };

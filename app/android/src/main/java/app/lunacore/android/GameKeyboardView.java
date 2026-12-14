@@ -10,7 +10,7 @@ import android.view.View;
 import java.util.function.IntSupplier;
 
 // The on-screen keyboard over the game picture, opened and closed with
-// L1 + L2 + R1 + R2: drawn natively (ui/game_keyboard.hpp) and replayed here.
+// View + Menu: drawn natively (ui/game_keyboard.hpp) and replayed here.
 // A finger or a click on a key types it, − and + change its size and its
 // opacity, and held 3 s beside the keys it moves the keyboard. Elsewhere,
 // touches go on to the on-screen controller below.

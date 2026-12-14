@@ -85,7 +85,7 @@ struct PlaybackPreferences
     // every key and the mouse go to the game as they are, for the games made
     // for them; or, by default, whichever the game accepts.
     KeyboardMode keyboard_mode = KeyboardMode::Automatic;
-    // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
+    // On-screen keyboard shown and hidden with View + Menu (Select + Start).
     bool virtual_keyboard = true;
     // Its size and opacity in percent, and where it was moved: x from the
     // left (0) to the right (100), y from the top (0) to the bottom (100) of
@@ -95,7 +95,7 @@ struct PlaybackPreferences
     int keyboard_x = 50;
     int keyboard_y = 100;
     // The « ABC » button of the on-screen controller, which opens that
-    // keyboard. Hidden, L1 + L2 + R1 + R2 still opens and closes it.
+    // keyboard. Hidden, View + Menu still opens and closes it.
     bool keyboard_button = true;
     // Opacities of the show/hide button of the on-screen controller and of
     // « ABC ». At 0 % they are out of sight but still answer a finger.

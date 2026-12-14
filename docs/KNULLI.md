@@ -22,15 +22,17 @@ KNULLI from 2024 on is needed: the program asks for glibc 2.36 or later.
 | Where | Buttons |
 | --- | --- |
 | Library | D-pad to move, A to choose, B to go back, START for the menu |
-| Library | MENU, or SELECT + START held for one second: back to KNULLI |
+| Library | SELECT + START pressed briefly: search with the purple keyboard (START searches, SELECT closes) |
+| Library | MENU, or SELECT + START held for 5 seconds: back to KNULLI |
 | Sign-in | Choose the country, then **Create a code**. Scan the QR code with a phone and confirm the code on Amazon's page. |
 | Launch screen | B cancels |
-| Game | SELECT + START pressed together: technical info (FPS, bitrate, connection, battery) on or off |
-| Game | MENU, or SELECT + START held for one second: back to the library |
+| Game | L1 + R1 + SELECT: technical info (FPS, bitrate, connection, battery) on or off |
+| Game | SELECT + START pressed briefly: the on-screen keyboard |
+| Game | MENU, or SELECT + START held for 5 seconds: back to the library |
 
 The handheld has no sticks. **Settings › Controller › D-pad as left stick** makes the D-pad push the game's left stick, diagonals included.
 
-Since V1.6, the on-screen keyboard (L1 + L2 + R1 + R2) is resized with L2 / R2 and faded with L1 / R1, each pressed alone (40 % to 100 % and 20 % to 100 %). The **@#&** key (or L3, on handhelds with sticks) shows the symbols, and SELECT closes it. **Settings › Controller** keeps its size, opacity and place.
+Since V1.6, the on-screen keyboard (SELECT + START since V1.7) is resized with L2 / R2 and faded with L1 / R1, each pressed alone (40 % to 100 % and 20 % to 100 %). The **@#&** key (or L3, on handhelds with sticks) shows the symbols, and SELECT closes it. **Settings › Controller** keeps its size, opacity and place.
 
 Since V1.4, a USB keyboard and mouse plugged into the handheld also play in game, as on a computer. **Settings › Controller › Keyboard in game › Automatic** gives real keys and the mouse to the games that accept them, and makes them a controller in the others (arrows or W A S D move, Space is A, the mouse is the right stick after a click; full table in [DESKTOP.md](DESKTOP.md#keyboard-and-mouse-in-game)). The pointer is captured when the game asks for it. Otherwise it is the game's own pointer, but only when no controller is in use: the handheld's built-in controls count as one, so on the handheld itself the pointer stays hidden and the mouse works without it. Space + Esc or Ctrl + Alt + Shift + Q leaves the game, and Ctrl + Alt + Shift + Z frees the mouse. Esc alone now goes to the game; on the launch screen it still cancels.
 

@@ -192,7 +192,7 @@ struct Playback
     // The on-screen controller, if the settings allow it; hidden while a
     // controller is connected, and with its own show/hide button.
     LunaTouchGamepadView* _touchPad;
-    // The on-screen keyboard (L1 + L2 + R1 + R2), over the controller.
+    // The on-screen keyboard (View + Menu), over the controller.
     LunaGameKeyboardView* _keyboardView;
     std::uint64_t _keyboardRevision;
     BOOL _touchWanted;
@@ -453,17 +453,16 @@ struct Playback
         _mix = mix;
         _gamepads = std::make_unique<lunaone::apple::GamepadFeed>(
             [weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](const lunanx::input::GamepadState& pad) {
-                if (lunanx::input::ExitStreamChord(pad))
-                {
-                    exitRequested->store(true);
-                    return;
-                }
                 std::lock_guard lock(mix->lock);
                 mix->physical = pad;
-                if (const auto playback = weakPlayback.lock())
-                    playback->stream.SetGamepad(overlay->Update(mix->Merged()));
+                // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+                const auto sent = overlay->Update(mix->Merged());
+                if (overlay->TakeLeave())
+                    exitRequested->store(true);
+                else if (const auto playback = weakPlayback.lock())
+                    playback->stream.SetGamepad(sent);
             });
-        // The on-screen controller: L3 + R3 + RB on it leaves the game too.
+        // The on-screen controller: View + Menu on it work as on a controller.
         [_touchPad setStateHandler:[weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](
                                        const lunanx::input::GamepadState& touch) {
             std::lock_guard lock(mix->lock);
@@ -473,14 +472,11 @@ struct Playback
             };
             mix->touch_left_peak = std::max(mix->touch_left_peak, percent(touch.left_x, touch.left_y));
             mix->touch_right_peak = std::max(mix->touch_right_peak, percent(touch.right_x, touch.right_y));
-            const auto merged = mix->Merged();
-            if (lunanx::input::ExitStreamChord(touch))
-            {
+            const auto sent = overlay->Update(mix->Merged());
+            if (overlay->TakeLeave())
                 exitRequested->store(true);
-                return;
-            }
-            if (const auto playback = weakPlayback.lock())
-                playback->stream.SetGamepad(overlay->Update(merged));
+            else if (const auto playback = weakPlayback.lock())
+                playback->stream.SetGamepad(sent);
         }];
         // A paired Apple Watch shows the picture and adds its buttons.
         [LunaWatchMirror.shared beginGame:gameTitle buttons:[weakPlayback, overlay = _overlay, mix](std::uint16_t watch) {
@@ -559,6 +555,8 @@ struct Playback
         _keyboardRevision = revision;
         [_keyboardView showKeyboard:_playback->stream.Keyboard()];
     }
+    // Controllers report changes only: View + Menu held still is checked here.
+    if (_overlay && _overlay->TakeLeave()) _exitRequested->store(true);
     if (_exitRequested->load())
     {
         [self closePlayer];

@@ -49,18 +49,20 @@ std::string PadButtonName(ControllerFamily family, PadButton button)
 
 std::string ExitChordName(ControllerFamily family)
 {
-    return PadButtonName(family, PadButton::LeftStick) + " + " + PadButtonName(family, PadButton::RightStick) + " + " +
-           PadButtonName(family, PadButton::RightShoulder);
+    return KeyboardChordName(family) + " (5 s)";
 }
 
 std::string KeyboardChordName(ControllerFamily family)
 {
-    return PadButtonName(family, PadButton::LeftShoulder) + " + " + PadButtonName(family, PadButton::LeftTrigger) + " + " +
-           PadButtonName(family, PadButton::RightShoulder) + " + " + PadButtonName(family, PadButton::RightTrigger);
+    // Nintendo's − and + read better in brackets: (−) + (+).
+    if (family == ControllerFamily::Nintendo) return "(−) + (+)";
+    return PadButtonName(family, PadButton::View) + " + " + PadButtonName(family, PadButton::Menu);
 }
 
 std::string OverlayChordName(ControllerFamily family)
 {
-    return PadButtonName(family, PadButton::LeftStick) + " + " + PadButtonName(family, PadButton::RightStick);
+    const auto view = PadButtonName(family, PadButton::View);
+    return PadButtonName(family, PadButton::LeftShoulder) + " + " + PadButtonName(family, PadButton::RightShoulder) +
+           " + " + (family == ControllerFamily::Nintendo ? "(" + view + ")" : view);
 }
 } // namespace lunanx::input

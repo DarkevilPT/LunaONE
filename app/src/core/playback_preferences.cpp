@@ -525,7 +525,7 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
                              "Maintiens 3 secondes sa ligne de texte ou son bord pour le déplacer.");
     if (touch_choice)
     {
-        // « ABC » on the touch controller: hidden, L1 + L2 + R1 + R2 still
+        // « ABC » on the touch controller: hidden, View + Menu still
         // opens the keyboard. Its opacity is set in the controller's editor.
         toggle("Bouton du clavier virtuel", &PlaybackPreferences::keyboard_button, "Masqué", "Affiché");
     }

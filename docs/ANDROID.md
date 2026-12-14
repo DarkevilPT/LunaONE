@@ -1,6 +1,6 @@
 # LunaONE Android and Google TV
 
-The app targets ARM64 and 32-bit ARM devices running Android 8.0 or later. It uses the same C++ Amazon registration, catalog, search and WebRTC session code as the desktop clients. Android provides HTTPS, H.264 decoding to a SurfaceView and audio output. A paired or wired Android gamepad uses the existing Luna input encoder.
+The app targets ARM64 and 32-bit ARM devices running Android 8.0 or later. It uses the same C++ Amazon registration, catalog, search and WebRTC session code as the desktop clients. Android provides HTTPS, H.264 decoding to a SurfaceView and audio output. A paired or wired Android gamepad uses the existing Luna input encoder. Since V1.7, generic pads that send numbered buttons (BUTTON_1 to BUTTON_12, as many retro pads do) are read with the standard layout (Y, B, A, X, L1, R1, L2, R2, Select, Start, L3, R3), and a pad whose Select sends Back counts as Select: Select + Start opens the keyboard instead of leaving the game.
 
 ## Build in VS Code
 

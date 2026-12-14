@@ -206,7 +206,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         hud.drawsBackground = YES;
         hud.translatesAutoresizingMaskIntoConstraints = NO;
         hud.hidden = YES;
-        // The on-screen keyboard over the game (L1 + L2 + R1 + R2).
+        // The on-screen keyboard over the game (View + Menu).
         auto keyboardView = [[LunaGameKeyboardView alloc] initWithFrame:window.contentView.bounds];
         keyboardView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         keyboardView.hidden = YES;
@@ -407,11 +407,6 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                               previous = std::uint32_t {0}](const lunanx::input::GamepadState& pad) mutable {
             const std::uint32_t pressed = pad.buttons & ~previous;
             previous = pad.buttons;
-            if (lunanx::input::ExitStreamChord(pad))
-            {
-                exitRequested->store(true);
-                return;
-            }
             // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui and B Non.
             if (launching->load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
             {
@@ -423,7 +418,14 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                         cancelAction.block();
                 });
             }
-            active_session->SetGamepad(overlay->Update(pad));
+            // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+            const auto sent = overlay->Update(pad);
+            if (overlay->TakeLeave())
+            {
+                exitRequested->store(true);
+                return;
+            }
+            active_session->SetGamepad(sent);
         });
         auto* gamepad_feed = &gamepads;
         const auto pointer = std::make_shared<PointerState>();
@@ -493,6 +495,8 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                 // picture at the display's pixel density after a screen change.
                 if (renderer && renderer->Layer().contentsScale != window.backingScaleFactor)
                     renderer->Layer().contentsScale = window.backingScaleFactor;
+                // The controller reports changes only: View + Menu held still is checked here.
+                if (overlay->TakeLeave()) exitRequested->store(true);
                 if (exitRequested->load())
                 {
                     [window close];

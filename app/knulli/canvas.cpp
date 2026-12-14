@@ -678,6 +678,29 @@ void Render(Canvas& canvas, Fonts& fonts, const std::vector<Paint>& paints,
                 }
             break;
         }
+        case Paint::Kind::Path:
+        {
+            const std::size_t count = paint.points.size();
+            if (count < 2) break;
+            if (paint.closed && count >= 3 && (paint.color >> 24) != 0)
+            {
+                std::vector<float> corners;
+                for (const auto& point : paint.points)
+                {
+                    corners.push_back(point.x);
+                    corners.push_back(point.y);
+                }
+                canvas.FillPolygon(corners, paint.color, paint.opacity);
+            }
+            if (paint.stroke > 0 && (paint.stroke_color >> 24) != 0)
+                for (std::size_t i = 0; i + 1 < count + (paint.closed && count > 2 ? 1 : 0); ++i)
+                {
+                    const auto& from = paint.points[i];
+                    const auto& to = paint.points[(i + 1) % count];
+                    canvas.Line(from.x, from.y, to.x, to.y, paint.stroke, paint.stroke_color, paint.opacity);
+                }
+            break;
+        }
         case Paint::Kind::Shade:
             canvas.VerticalGradient(box, shade);
             break;

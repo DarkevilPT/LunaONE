@@ -23,26 +23,23 @@ struct Screen
     std::string folder;
 };
 
-// The way out on a handheld without sticks (no L3 + R3 + RB): MENU, or SELECT
-// and START held together for a second. MENU counts only when it is not
-// SELECT itself, as on handhelds whose hotkey is SELECT. SELECT + START let
-// go sooner turns the technical info on or off in game.
+// The way out of the library on a handheld: MENU, or SELECT and START held
+// together for 5 seconds (pressed briefly, they open the search keyboard).
+// MENU counts only when it is not SELECT itself, as on handhelds whose hotkey
+// is SELECT. In game, only MENU: SELECT + START are View + Menu there, for the
+// keyboard and, held 5 seconds, to leave (lunanx::PerformanceOverlay).
 class LeaveButtons
 {
   public:
+    explicit LeaveButtons(bool select_start = true) : select_start_(select_start) {}
     // True once, when the buttons ask to leave.
     bool Update(SDL_GameController* controller, const lunanx::input::GamepadState& state);
-    // True once after SELECT + START pressed together and let go within the
-    // second.
-    bool TakeTap();
-    // SELECT and START went down together and are not both up yet: the game
-    // does not get them.
-    bool Chord() const { return chord_; }
     void Reset();
 
   private:
     std::chrono::steady_clock::time_point held_since_ {};
-    bool holding_ = false, menu_was_down_ = false, fired_ = false, tapped_ = false, chord_ = false;
+    bool select_start_ = true;
+    bool holding_ = false, menu_was_down_ = false, fired_ = false;
 };
 
 // Plays until the game ends or the player leaves; throws with the reason when

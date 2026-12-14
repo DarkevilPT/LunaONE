@@ -1082,7 +1082,9 @@ class Player
                 {
                     const std::uint32_t pressed = pad.buttons & ~previous_buttons;
                     previous_buttons = pad.buttons;
-                    if (lunanx::input::ExitStreamChord(pad))
+                    // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+                    const auto sent = overlay_.Update(pad);
+                    if (overlay_.TakeLeave())
                     {
                         PostMessageW(target, exit_requested, 0, 0);
                         break;
@@ -1095,7 +1097,7 @@ class Player
                         else if (pressed & lunanx::input::kB)
                             PostMessageW(target, confirm_cancel, 0, 0);
                     }
-                    session_.SetGamepad(overlay_.Update(pad));
+                    session_.SetGamepad(sent);
                 }
                 else
                 {
@@ -1224,7 +1226,7 @@ class Player
         GetClientRect(window_, &bounds);
         // With the on-screen controller, the picture and the controller are
         // drawn off screen and shown together, so that it never flickers.
-        // The on-screen keyboard (L1 + L2 + R1 + R2) goes over the picture the same way.
+        // The on-screen keyboard (View + Menu) goes over the picture the same way.
         keyboard_ = Playing() ? session_.Keyboard() : std::nullopt;
         const bool layered = (touch_ || keyboard_) && Playing() && bounds.right > 0 && bounds.bottom > 0 &&
                              BackBuffer(window_dc, bounds);

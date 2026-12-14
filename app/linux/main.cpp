@@ -445,6 +445,29 @@ class Desktop final : public lunanx::ui::SceneHost
                 cairo_restore(cr);
                 break;
             }
+            case Paint::Kind::Path:
+            {
+                if (paint.points.size() < 2) break;
+                cairo_new_path(cr);
+                for (std::size_t i = 0; i < paint.points.size(); ++i)
+                    (i ? cairo_line_to : cairo_move_to)(cr, paint.points[i].x, paint.points[i].y);
+                if (paint.closed) cairo_close_path(cr);
+                if (paint.closed && (paint.color >> 24) != 0)
+                {
+                    Color(cr, paint.color, paint.opacity);
+                    cairo_fill_preserve(cr);
+                }
+                if (paint.stroke > 0 && (paint.stroke_color >> 24) != 0)
+                {
+                    Color(cr, paint.stroke_color, paint.opacity);
+                    cairo_set_line_width(cr, paint.stroke);
+                    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+                    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+                    cairo_stroke(cr);
+                }
+                cairo_new_path(cr);
+                break;
+            }
             case Paint::Kind::Icon:
             {
                 const double side = std::min(box.w, box.h), unit = side / 24;
@@ -580,9 +603,9 @@ class Desktop final : public lunanx::ui::SceneHost
             controller_ = nullptr;
         }
         if (!controller_)
-            for (int i = 0; i < SDL_NumJoysticks() && !controller_; ++i)
-                if (SDL_IsGameController(i) && (controller_ = SDL_GameControllerOpen(i)))
-                    family_ = lunaone::desktop::ControllerFamilyOf(controller_);
+            if (const int index = lunaone::desktop::FindGamepad();
+                index >= 0 && (controller_ = SDL_GameControllerOpen(index)))
+                family_ = lunaone::desktop::ControllerFamilyOf(controller_);
         if (controller_ && gtk_window_is_active(GTK_WINDOW(window_)))
         {
             const auto state = lunaone::desktop::ReadControllerState(controller_);

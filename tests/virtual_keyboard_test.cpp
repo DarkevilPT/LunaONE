@@ -11,12 +11,11 @@ int main()
     using namespace lunanx;
     using ui::VirtualKeyboard;
 
-    // The chord needs both shoulders and both triggers.
-    input::GamepadState pad{static_cast<std::uint16_t>(input::kLeftShoulder | input::kRightShoulder), 255, 255};
-    assert(ui::VirtualKeyboardChord(pad));
-    pad.left_trigger = 40;
-    assert(!ui::VirtualKeyboardChord(pad));
-    assert(!ui::VirtualKeyboardChord({input::kRightShoulder, 255, 255}));
+    // The chord is View + Menu, whatever else is held.
+    assert(ui::VirtualKeyboardChord({static_cast<std::uint16_t>(input::kBack | input::kStart)}));
+    assert(ui::VirtualKeyboardChord({static_cast<std::uint16_t>(input::kBack | input::kStart | input::kA)}));
+    assert(!ui::VirtualKeyboardChord({input::kStart}));
+    assert(!ui::VirtualKeyboardChord({static_cast<std::uint16_t>(input::kLeftShoulder | input::kRightShoulder), 255, 255}));
 
     // French layout is AZERTY with its accented letters.
     VirtualKeyboard french("fr");

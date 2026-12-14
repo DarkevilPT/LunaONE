@@ -320,10 +320,8 @@ class Audio
 
 SDL_GameController* OpenController()
 {
-    for (int i = 0; i < SDL_NumJoysticks(); ++i)
-        if (SDL_IsGameController(i))
-            if (auto* controller = SDL_GameControllerOpen(i)) return controller;
-    return nullptr;
+    const int index = lunaone::desktop::FindGamepad();
+    return index >= 0 ? SDL_GameControllerOpen(index) : nullptr;
 }
 
 // The game's cover for the launch screen, from Amazon's image hosts.
@@ -556,7 +554,7 @@ bool LeaveButtons::Update(SDL_GameController* controller, const lunanx::input::G
     const bool menu_pressed = menu && !menu_was_down_;
     menu_was_down_ = menu;
     const auto now = Clock::now();
-    if (select && start)
+    if (select_start_ && select && start)
     {
         if (!holding_)
         {
@@ -566,14 +564,11 @@ bool LeaveButtons::Update(SDL_GameController* controller, const lunanx::input::G
     }
     else
     {
-        if (holding_ && !fired_) tapped_ = true;
         holding_ = false;
         fired_ = false;
     }
-    if (select && start) chord_ = true;
-    else if (!select && !start) chord_ = false;
     if (menu_pressed) return true;
-    if (holding_ && !fired_ && now - held_since_ >= 1s)
+    if (holding_ && !fired_ && now - held_since_ >= lunanx::ui::kLeaveHold)
     {
         fired_ = true;
         return true;
@@ -581,16 +576,9 @@ bool LeaveButtons::Update(SDL_GameController* controller, const lunanx::input::G
     return false;
 }
 
-bool LeaveButtons::TakeTap()
-{
-    const bool tapped = tapped_;
-    tapped_ = false;
-    return tapped;
-}
-
 void LeaveButtons::Reset()
 {
-    holding_ = menu_was_down_ = fired_ = tapped_ = chord_ = false;
+    holding_ = menu_was_down_ = fired_ = false;
 }
 
 void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::luna::Game& game)
@@ -629,7 +617,8 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     int video_width = 0, video_height = 0;
     SDL_GameController* controller = OpenController();
     lunanx::PerformanceOverlay overlay(settings.diagnostics);
-    LeaveButtons leave;
+    // MENU only: SELECT + START are the keyboard's and the overlay's in game.
+    LeaveButtons leave(false);
     std::uint64_t shown = 0;
     bool launching = true, leaving = false, cancel_was_down = true;
     auto began = Clock::now(), next_launch_frame = Clock::now(), next_hud = Clock::now();
@@ -724,11 +713,11 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             }
         }
         auto state = controller ? lunaone::desktop::ReadControllerState(controller) : lunanx::input::GamepadState {};
-        if (leave.Update(controller, state) || lunanx::input::ExitStreamChord(state)) leaving = true;
-        // SELECT + START: the technical info on or off, the game left out.
-        if (leave.TakeTap() && !launching) overlay.Toggle();
-        if (leave.Chord())
-            state.buttons &= static_cast<std::uint16_t>(~(lunanx::input::kBack | lunanx::input::kStart));
+        if (leave.Update(controller, state)) leaving = true;
+        // L1 + R1 + SELECT: the technical info on or off. SELECT + START held
+        // 5 seconds: the game is left (pressed briefly, the keyboard opens).
+        state = overlay.Update(state);
+        if (overlay.TakeLeave()) leaving = true;
         const auto now = Clock::now();
         if (launching)
         {
@@ -743,7 +732,7 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             if (controller != named && (named = controller))
                 session.SetControllerFamily(lunaone::desktop::ControllerFamilyOf(controller));
             session.SetControllerConnected(controller != nullptr);
-            session.SetGamepad(overlay.Update(state));
+            session.SetGamepad(state);
         }
         // The mouse captured while the game wants its movements only, its
         // pointer shown otherwise once it has moved, unless a controller is
@@ -782,7 +771,7 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
                 SDL_ShowCursor(cursor ? SDL_ENABLE : SDL_DISABLE);
             }
         }
-        // The on-screen keyboard (L1 + L2 + R1 + R2): drawn again when it changes.
+        // The on-screen keyboard (View + Menu): drawn again when it changes.
         if (const auto revision = session.KeyboardRevision(); revision != keyboard_revision)
         {
             keyboard_revision = revision;

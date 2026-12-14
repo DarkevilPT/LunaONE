@@ -305,9 +305,9 @@ class AudioAndInput
         if (!controller_ && Clock::now() >= next_scan_)
         {
             next_scan_ = Clock::now() + 500ms;
-            for (int i = 0; i < SDL_NumJoysticks() && !controller_; ++i)
-                if (SDL_IsGameController(i) && (controller_ = SDL_GameControllerOpen(i)))
-                    family_ = lunaone::desktop::ControllerFamilyOf(controller_);
+            if (const int index = lunaone::desktop::FindGamepad();
+                index >= 0 && (controller_ = SDL_GameControllerOpen(index)))
+                family_ = lunaone::desktop::ControllerFamilyOf(controller_);
         }
         if (!controller_) return {};
         return lunaone::desktop::ReadControllerState(controller_);
@@ -536,7 +536,7 @@ struct Presentation
     std::set<GdkEventSequence*> touch_fingers;
     GdkEventSequence* mouse_finger = nullptr;
     std::atomic<bool> pad_connected{false};
-    // The on-screen keyboard's last revision drawn (L1 + L2 + R1 + R2),
+    // The on-screen keyboard's last revision drawn (View + Menu),
     // whether it shows, the fingers on it, and the left button held on it.
     std::uint64_t keyboard_revision = 0;
     bool keyboard_shown = false, keyboard_click = false;
@@ -1109,7 +1109,9 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             if (state.touch) pad = lunanx::input::MergeGamepads(pad, state.touch->State());
             const std::uint32_t pressed = held.buttons & ~previous;
             previous = held.buttons;
-            if (lunanx::input::ExitStreamChord(pad))
+            // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+            const auto sent = state.overlay.Update(pad);
+            if (state.overlay.TakeLeave())
             {
                 exit_requested = true;
                 return;
@@ -1121,7 +1123,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             state.family = input.Family();
             if (input.Connected()) session.SetControllerFamily(input.Family());
             session.SetControllerConnected(input.Connected());
-            session.SetGamepad(state.overlay.Update(pad));
+            session.SetGamepad(sent);
             std::this_thread::sleep_for(2ms);
         }
     });

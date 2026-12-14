@@ -2,7 +2,7 @@
   <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
 </p>
 
-<h1 align="center">LunaONE V1.6</h1>
+<h1 align="center">LunaONE V1.7</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.6" src="https://img.shields.io/badge/download-V1.6-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.7" src="https://img.shields.io/badge/download-V1.7-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -33,11 +33,11 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V1.6](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V1.7](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.6-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.7-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
@@ -46,6 +46,19 @@ Play the way you like:
 | Anbernic handhelds with KNULLI | `…-KNULLI-aarch64.zip`, see [docs/KNULLI.md](docs/KNULLI.md) |
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
+
+## New in V1.7
+
+- **The same shortcuts everywhere, on a controller or the virtual gamepad.** During a game:
+  - **View + Menu** pressed briefly (**Share + Options** on PlayStation, **− and +** on Nintendo, **SELECT + START** on Anbernic handhelds) opens or closes the purple on-screen keyboard. It replaces LB + LT + RB + RT.
+  - **View + Menu held for 5 seconds** leaves the game. It replaces L3 + R3 + RB.
+  - **LB + RB + View** (**L1 + R1 + Share** on PlayStation, **L + R + −** on Nintendo, **L1 + R1 + SELECT** on Anbernic handhelds) shows or hides the stream's info: resolution, FPS, bitrate, Wi-Fi and battery.
+
+  The game does not receive these buttons while they are held together. On the virtual gamepad, **ABC** still opens the keyboard. On Anbernic handhelds, MENU still leaves the game at once; on a keyboard, Space + Esc and Ctrl + Alt + Shift + Q still leave.
+- **Retro controllers too.** Start and Select now work the same way on controllers without sticks, such as USB or Bluetooth retro pads (SNES- or NES-style, arcade sticks) that the system does not know: on Windows, Linux, FreeBSD and Anbernic handhelds, LunaONE gives them a standard layout (the D-pad, the four face buttons, L and R, Select and Start). On Android and Google TV, pads that send numbered buttons, or a Back key for Select, work the same way, and Select no longer leaves the game. PlayStation controllers already used **Share + Options** (**Create + Options** on a DualSense) everywhere.
+- **Search with the purple keyboard.** In the library, **View + Menu** (or the search's **Keyboard** button) opens the search with the keyboard of the game, at the bottom of the screen. The D-pad or the left stick picks the letters, **A** types, **B** deletes, **Menu** searches and **View** closes. The games found are then chosen straight away with the controller. On Mac, Windows, Linux, FreeBSD, iPhone, iPad, Google TV and Anbernic handhelds; a real keyboard still types in the field.
+
+The same shortcuts, and the same keyboard for the search, arrive on Nintendo Switch and Switch 2 in [LunaNX 4.3.0](https://github.com/kazar-root/LunaNX/releases/tag/v4.3.0): **+ and −** for the keyboard (held 5 seconds, they leave the game), **L + R + −** for the info.
 
 ## New in V1.6
 
@@ -99,14 +112,15 @@ The same keyboard arrives on Nintendo Switch and Switch 2 in [LunaNX 4.2.0](http
 | A · B · X · Y | A · B · X · Y | Space · Esc or Backspace · X · Y |
 | Menu · View | Menu · View | Enter · Tab |
 | LB · RB · LT · RT | LB · RB · LT · RT | A · E (Q · E in QWERTY) · 1 · 3, or right click · left click |
-| On-screen keyboard | LB + LT + RB + RT | — |
-| Leave the game | L3 + R3 + RB | Space + Esc |
+| On-screen keyboard | View + Menu, pressed briefly | — |
+| Stream info (FPS, bitrate, Wi-Fi, battery) | LB + RB + View | — |
+| Leave the game | View + Menu held 5 seconds | Space + Esc |
 
 This table is the keyboard and mouse **as a controller**. **Settings › Controller › Keyboard in game** is on **Automatic**: games that accept a keyboard and mouse get real keys and the mouse instead, and the others get this table. **As a controller** or **Keyboard and mouse** forces one way for every game.
 
 ### On-screen keyboard in games
 
-Press **LB + LT + RB + RT** together (L1 + L2 + R1 + R2 on PlayStation, L + ZL + R + ZR on Nintendo) during a game. A keyboard in your language (AZERTY in French, QWERTZ in German…) appears over the game, and what you type reaches the game as real key presses:
+Press **View + Menu** together briefly (Share + Options on PlayStation, − and + on Nintendo, SELECT + START on Anbernic handhelds) during a game. A keyboard in your language (AZERTY in French, QWERTZ in German…) appears over the game, and what you type reaches the game as real key presses:
 
 | Button | Action |
 | --- | --- |
@@ -119,13 +133,13 @@ Press **LB + LT + RB + RT** together (L1 + L2 + R1 + R2 on PlayStation, L + ZL +
 | LB / RB | Less / more opaque (pressed alone) |
 | LT / RT | Smaller / larger (pressed alone) |
 | Menu | Enter, and close the keyboard |
-| View, or LB + LT + RB + RT | Close the keyboard |
+| View, or View + Menu | Close the keyboard |
 
 With a finger or the mouse, tap the keys directly. Beside the line of text, **−** and **+** change the keyboard's size (left) and opacity (right). Hold the line of text or the edge of the keyboard for 3 seconds: a purple bar fills, then the keyboard follows your finger or the mouse. It stays where you leave it.
 
 On a touch screen, tap the small **ABC** button next to the virtual gamepad's show/hide button to open or close the keyboard. In **Settings › Controller**:
 - **On-screen keyboard size**, **On-screen keyboard opacity** and **On-screen keyboard position** are the ones you chose in game; **Default** puts the keyboard back at the bottom, centred;
-- **On-screen keyboard button** hides ABC entirely: LB + LT + RB + RT still opens and closes the keyboard (ABC's own opacity is set in the virtual gamepad's editor);
+- **On-screen keyboard button** hides ABC entirely: View + Menu still opens and closes the keyboard (ABC's own opacity is set in the virtual gamepad's editor);
 - **On-screen keyboard** turns the keyboard off.
 
 ### Virtual gamepad on touch screens

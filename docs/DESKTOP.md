@@ -91,12 +91,13 @@ The Windows, Linux and FreeBSD windows show the Google TV library. The layout, p
 | Settings | Click **Réglages** | Menu or Start |
 | Section (Top 10, Reprendre, Tous les jeux) | Click the section icons | LB or RB, pressed alone |
 | Cancel a game launch | Click **Annuler le lancement du jeu**, then **Oui** | B |
-| Search keyboard | Type in the field | LB + LT + RB + RT (L1 + L2 + R1 + R2) |
+| Search keyboard | Type in the field | View + Menu (Share + Options): the purple keyboard; Menu searches, View closes |
 | Full screen | F11 (Alt + Enter on Windows, ⌃⌘F on Mac) or the maximize button of the title bar; in the library and on the launch screen, Esc returns to the window | |
-| Leave a game | Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac), or close the game window | LS + RS + RB (L3 + R3 + R1) |
+| Stream info | — | LB + RB + View (L1 + R1 + Share) |
+| Leave a game | Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac), or close the game window | View + Menu held 5 seconds |
 | Free the mouse in a game | Ctrl + Alt + Shift + Z (⌃⌥⇧Z on Mac); a click in the picture captures it again | |
 
-Controllers connect over USB or Bluetooth. Windows, Linux and FreeBSD read them through SDL2. Windows links SDL 2.32.10 statically from `third_party/sdl2`, and Linux and FreeBSD use the system's SDL2. SDL recognizes Xbox pads, PlayStation DualShock 4 and DualSense, Nintendo Pro Controllers and Joy-Con, and 8BitDo pads. 8BitDo pads work in X-input mode like an Xbox pad, in Switch mode like a Pro Controller, and in D-input mode through SDL's mappings for 17 models. A, B, X and Y follow the button positions, as on the Mac: the bottom button is A, even where a Nintendo or 8BitDo pad prints B on it. The hints show the labels printed on the pad in hand. The keyboard, the mouse and the on-screen keyboard drive the library, for example to search for a game.
+Controllers connect over USB or Bluetooth. Windows, Linux and FreeBSD read them through SDL2. Windows links SDL 2.32.10 statically from `third_party/sdl2`, and Linux and FreeBSD use the system's SDL2. SDL recognizes Xbox pads, PlayStation DualShock 4 and DualSense, Nintendo Pro Controllers and Joy-Con, and 8BitDo pads. 8BitDo pads work in X-input mode like an Xbox pad, in Switch mode like a Pro Controller, and in D-input mode through SDL's mappings for 17 models. A, B, X and Y follow the button positions, as on the Mac: the bottom button is A, even where a Nintendo or 8BitDo pad prints B on it. The hints show the labels printed on the pad in hand. Since V1.7, a pad that SDL does not know, such as a USB or Bluetooth retro pad without sticks, gets a standard layout as soon as it has at least four buttons: buttons 1 to 12 become Y, B, A, X, L, R, ZL, ZR, Select, Start and the stick clicks, and its D-pad comes from its hat or, failing that, from its first two axes. Select + Start then work as on any other controller. The keyboard, the mouse and the on-screen keyboard drive the library, for example to search for a game.
 
 ### Video optimization and sensitivity (V1.5)
 
@@ -228,7 +229,7 @@ The Linux media test verified reception and decoding. A desktop window, audio ou
 
 ## On-screen keyboard and editor (V1.6)
 
-The purple keyboard opened by LB + LT + RB + RT can be resized (40 % to 100 %), faded (20 % to 100 %) and moved: **−** and **+** beside its line of text, LT / RT and LB / RB pressed alone, and a 3-second hold on its line of text or its edge to drag it. On Windows, Linux and FreeBSD, a left click types like a finger (finger id `~0`), and a game that captures the mouse lets it go while the keyboard is shown, so that the pointer can reach it; on Windows the fingers come from `WM_POINTER`, on Linux and FreeBSD from GTK's touch events. On macOS, clicks reach it through the window's event monitor. The virtual gamepad's editor on a touch screen is the same card as on iPhone and Android: size and opacity sliders, a purple halo on the selected control, and its own − and + (« Cette fenêtre »); held for 3 seconds, it moves.
+The purple keyboard opened by View + Menu (in a game, and for the library's search) can be resized (40 % to 100 %), faded (20 % to 100 %) and moved: **−** and **+** beside its line of text, LT / RT and LB / RB pressed alone, and a 3-second hold on its line of text or its edge to drag it. On Windows, Linux and FreeBSD, a left click types like a finger (finger id `~0`), and a game that captures the mouse lets it go while the keyboard is shown, so that the pointer can reach it; on Windows the fingers come from `WM_POINTER`, on Linux and FreeBSD from GTK's touch events. On macOS, clicks reach it through the window's event monitor. The virtual gamepad's editor on a touch screen is the same card as on iPhone and Android: size and opacity sliders, a purple halo on the selected control, and its own − and + (« Cette fenêtre »); held for 3 seconds, it moves.
 
 ## Keyboard shortcuts in game
 

@@ -17,6 +17,7 @@ constexpr int kStickDirection = 16000;
 // The triggers, as buttons of their own beside the controller's.
 constexpr std::uint32_t kLeftTrigger = 1u << 16, kRightTrigger = 1u << 17;
 constexpr std::uint32_t kShoulders = input::kLeftShoulder | input::kRightShoulder | kLeftTrigger | kRightTrigger;
+constexpr std::uint32_t kMenus = input::kBack | input::kStart;
 
 std::uint32_t Buttons(const input::GamepadState& pad)
 {
@@ -229,18 +230,28 @@ void GameKeyboard::Press(std::vector<TypedKey>& typed)
 
 bool GameKeyboard::Update(const input::GamepadState& pad, Clock::time_point now, std::vector<TypedKey>& typed)
 {
-    const bool chord = VirtualKeyboardChord(pad);
-    if (chord && !chord_held_)
+    // View + Menu: shown or hidden once both are let go, if held less than
+    // kLeaveHold (longer, the game is left). Nothing reaches the game meanwhile.
+    if (VirtualKeyboardChord(pad) && !chord_held_)
     {
         chord_held_ = true;
-        if (keys_) Close();
-        else Show();
-        latched_ = true;
+        chord_since_ = now;
     }
-    else if (!chord && chord_held_ && !(pad.buttons & (input::kLeftShoulder | input::kRightShoulder)) &&
-             pad.left_trigger < 128 && pad.right_trigger < 128)
+    if (chord_held_)
     {
+        if (pad.buttons & kMenus)
+        {
+            previous_ = Buttons(pad);
+            armed_ = 0;
+            return true;
+        }
         chord_held_ = false;
+        if (now - chord_since_ < kLeaveHold)
+        {
+            if (keys_) Close();
+            else Show();
+        }
+        latched_ = true;
     }
     if (latched_)
     {
@@ -259,19 +270,27 @@ bool GameKeyboard::Update(const input::GamepadState& pad, Clock::time_point now,
     const std::uint32_t released = previous_ & ~buttons;
     previous_ = buttons;
 
-    // LB, RB, LT and RT act when let go, if pressed alone and nothing joined
-    // them: L1 + L2 + R1 + R2, which closes the keyboard, changes nothing.
-    if (pressed & ~kShoulders) armed_ = 0;
-    if (pressed & kShoulders)
+    // LB, RB, LT, RT, View and Menu act when let go, if pressed alone and
+    // nothing joined them: View + Menu, which closes the keyboard, is not
+    // also View or Menu.
+    constexpr std::uint32_t armable = kShoulders | kMenus;
+    if (pressed & ~armable) armed_ = 0;
+    if (pressed & armable)
     {
-        const std::uint32_t shoulder = pressed & kShoulders;
-        const bool alone = buttons == shoulder && (shoulder & (shoulder - 1)) == 0;
-        armed_ = alone ? shoulder : 0;
+        const std::uint32_t button = pressed & armable;
+        const bool alone = buttons == button && (button & (button - 1)) == 0;
+        armed_ = alone ? button : 0;
     }
     if (released & armed_)
     {
         const std::uint32_t which = std::exchange(armed_, 0u);
-        if (which == input::kLeftShoulder) Step(false, false, now);
+        if (which == input::kStart)
+        {
+            Type("Enter", false, typed);
+            Close();
+        }
+        else if (which == input::kBack) Close();
+        else if (which == input::kLeftShoulder) Step(false, false, now);
         else if (which == input::kRightShoulder) Step(false, true, now);
         else if (which == kLeftTrigger) Step(true, false, now);
         else Step(true, true, now);
@@ -312,15 +331,6 @@ bool GameKeyboard::Update(const input::GamepadState& pad, Clock::time_point now,
     {
         keys_->ToggleSymbols();
         ++revision_;
-    }
-    else if (pressed & input::kStart)
-    {
-        Type("Enter", false, typed);
-        Close();
-    }
-    else if (pressed & input::kBack)
-    {
-        Close();
     }
     return true;
 }

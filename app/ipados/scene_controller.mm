@@ -261,6 +261,35 @@ class Host final : public lunanx::ui::SceneHost
             CGContextRestoreGState(context);
             break;
         }
+        case Paint::Kind::Path:
+        {
+            if (paint.points.size() < 2) break;
+            auto path = [UIBezierPath bezierPath];
+            for (std::size_t i = 0; i < paint.points.size(); ++i)
+            {
+                const CGPoint point = CGPointMake(paint.points[i].x, paint.points[i].y);
+                if (i) [path addLineToPoint:point];
+                else [path moveToPoint:point];
+            }
+            if (paint.closed)
+            {
+                [path closePath];
+                if ((paint.color >> 24) != 0)
+                {
+                    [Colour(paint.color, paint.opacity) setFill];
+                    [path fill];
+                }
+            }
+            if (paint.stroke > 0 && (paint.stroke_color >> 24) != 0)
+            {
+                path.lineWidth = paint.stroke;
+                path.lineCapStyle = kCGLineCapRound;
+                path.lineJoinStyle = kCGLineJoinRound;
+                [Colour(paint.stroke_color, paint.opacity) setStroke];
+                [path stroke];
+            }
+            break;
+        }
         case Paint::Kind::Icon:
         {
             const CGFloat side = std::min(box.size.width, box.size.height), unit = side / 24;

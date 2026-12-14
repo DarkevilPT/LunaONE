@@ -243,9 +243,10 @@ class Handheld final : public lunanx::ui::SceneHost
         knulli::Play(screen, client, game);
     }
 
-    // No sticks for L3 + R3 + RB on these handhelds.
-    std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START (1 s)"; }
-    std::string OverlayShortcut(lunanx::input::ControllerFamily) override { return "SELECT + START"; }
+    // The handheld's own names for View + Menu.
+    std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START (5 s)"; }
+    std::string OverlayShortcut(lunanx::input::ControllerFamily) override { return "L1 + R1 + SELECT"; }
+    std::string KeyboardShortcut(lunanx::input::ControllerFamily) override { return "SELECT + START"; }
     // A USB keyboard and mouse also play, as on a computer.
     bool KeyboardInGame() override { return true; }
     // A software decoder, and a small 4:3 screen: the interface 20 % larger.
@@ -355,12 +356,13 @@ class Handheld final : public lunanx::ui::SceneHost
             controller_ = nullptr;
         }
         if (controller_) return;
-        for (int i = 0; i < SDL_NumJoysticks() && !controller_; ++i)
-            if (SDL_IsGameController(i) && (controller_ = SDL_GameControllerOpen(i)))
-            {
-                family_ = lunaone::desktop::ControllerFamilyOf(controller_);
-                leave_.Reset();
-            }
+        // A pad SDL and EmulationStation do not know gets a generic mapping.
+        if (const int index = lunaone::desktop::FindGamepad();
+            index >= 0 && (controller_ = SDL_GameControllerOpen(index)))
+        {
+            family_ = lunaone::desktop::ControllerFamilyOf(controller_);
+            leave_.Reset();
+        }
     }
 
     void Handle(const SDL_Event& event)

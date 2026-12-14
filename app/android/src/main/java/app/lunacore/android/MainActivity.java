@@ -102,6 +102,11 @@ public final class MainActivity extends Activity {
     private static native String nativeDownloadUpdate(String path);
     private static native void nativeSetDisplay(int height, int refresh);
     private static native boolean nativeVirtualKeyboard();
+    // The library's search with the purple keyboard of the games.
+    private static native void nativeSearchKeyboard(boolean open, String text);
+    private static native boolean nativeSearchPad(int buttons, int left, int right, int lx, int ly);
+    private static native void nativeSearchType(String key);
+    private static native String[] nativeSearchPoll();
     private static native int nativeTextSize();
     private static native String[] nativeShortcutNotes(int vendor);
     private static native int nativeControllerOptions();
@@ -311,8 +316,21 @@ public final class MainActivity extends Activity {
     private android.animation.ValueAnimator loadingPulse;
     private int loadingStage;
     private boolean leftTriggerKey, rightTriggerKey;
-    // L1 + L2 + R1 + R2 in the catalog: shoulder keys and trigger axes.
-    private boolean chordL1, chordR1, chordL2, chordR2, chordHeld;
+    // View + Menu in the catalog: both held, then let go.
+    private boolean chordView, chordMenu, chordHeld;
+    // The search over the catalog: a card at the top, the purple keyboard
+    // below, and the controller as the keyboard reads it.
+    private FrameLayout searchOverlay;
+    private TextView searchLine;
+    private String searchShown;
+    private int searchButtons, searchHat, searchLeft, searchRight, searchX, searchY;
+    private final Runnable searchFrame = new Runnable() {
+        @Override public void run() {
+            if (searchOverlay == null) return;
+            searchTick();
+            if (searchOverlay != null) searchOverlay.postOnAnimation(this);
+        }
+    };
     private int controllerVendor;
     // Bit 1: A and B swapped, also in LunaONE's own screens.
     private int controllerOptions = -1;
@@ -801,7 +819,161 @@ public final class MainActivity extends Activity {
     }
 
     private void showSearch() {
-        if (active != null) return;
+        if (active != null || searchOverlay != null) return;
+        boolean purple;
+        try { purple = nativeVirtualKeyboard(); }
+        catch (RuntimeException unavailable) { purple = false; }
+        if (purple) showKeyboardSearch();
+        else showSystemSearch();
+    }
+
+    // The purple keyboard of the games over the catalog: the controller, the
+    // remote, a finger or a real keyboard type the search; Menu or OK on the
+    // keyboard searches, and the games found are chosen with the controller.
+    private void showKeyboardSearch() {
+        searchButtons = searchHat = searchLeft = searchRight = searchX = searchY = 0;
+        searchShown = null;
+        nativeSearchKeyboard(true, searchText);
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(0x94000000);
+        overlay.setClickable(true);
+        overlay.setOnClickListener(view -> closeSearch());
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(24), dp(16), dp(24), dp(16));
+        card.setClickable(true);
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(0xff1a1530);
+        shape.setCornerRadius(dp(20));
+        shape.setStroke(Math.max(1, dp(1)), CARD_EDGE);
+        card.setBackground(shape);
+        TextView title = text(t("Rechercher un jeu"), 20, INK);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        card.addView(title);
+        searchLine = text("", 18, INK);
+        searchLine.setSingleLine(true);
+        searchLine.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        android.graphics.drawable.GradientDrawable field = new android.graphics.drawable.GradientDrawable();
+        field.setColor(0xff0b0916);
+        field.setCornerRadius(dp(10));
+        field.setStroke(Math.max(1, dp(2)), ACCENT);
+        searchLine.setBackground(field);
+        searchLine.setPadding(dp(14), dp(8), dp(14), dp(8));
+        LinearLayout.LayoutParams lineLayout = new LinearLayout.LayoutParams(-1, -2);
+        lineLayout.topMargin = dp(10);
+        card.addView(searchLine, lineLayout);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.END);
+        Button cancelButton = button("Annuler", false, this::closeSearch);
+        Button searchButton = button("Rechercher", true, () -> submitSearch(searchShown == null ? "" : searchShown));
+        // The controller types on the keyboard: these buttons are for a finger or the mouse.
+        cancelButton.setFocusable(false);
+        searchButton.setFocusable(false);
+        row.addView(cancelButton);
+        LinearLayout.LayoutParams searchLayout = new LinearLayout.LayoutParams(-2, -2);
+        searchLayout.leftMargin = dp(12);
+        row.addView(searchButton, searchLayout);
+        LinearLayout.LayoutParams rowLayout = new LinearLayout.LayoutParams(-1, -2);
+        rowLayout.topMargin = dp(12);
+        card.addView(row, rowLayout);
+        FrameLayout.LayoutParams cardLayout = new FrameLayout.LayoutParams(dp(520), -2,
+            android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+        cardLayout.topMargin = dp(12);
+        overlay.addView(card, cardLayout);
+        GameKeyboardView keys = new GameKeyboardView(this, () -> controllerVendor);
+        overlay.addView(keys, new FrameLayout.LayoutParams(-1, -1));
+        searchOverlay = overlay;
+        addContentView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        searchTick();
+        overlay.postOnAnimation(searchFrame);
+    }
+
+    private void closeSearch() {
+        if (searchOverlay == null) return;
+        FrameLayout overlay = searchOverlay;
+        searchOverlay = null;
+        overlay.removeCallbacks(searchFrame);
+        if (overlay.getParent() instanceof android.view.ViewGroup parent) parent.removeView(overlay);
+        try { nativeSearchKeyboard(false, null); }
+        catch (RuntimeException unavailable) { }
+        if (library != null) library.requestFocus();
+    }
+
+    private void submitSearch(String typed) {
+        String query = typed.trim();
+        closeSearch();
+        if (query.isEmpty() || active != null) return;
+        begin("Recherche dans le catalogue Luna…", job -> nativeSearch(query, job), () -> searchText = query);
+    }
+
+    // Each frame and with each button: the keyboard reads the controller; the
+    // card shows the search; Enter searches; closed, the search goes away once
+    // the buttons are let go.
+    private void searchTick() {
+        if (searchOverlay == null) return;
+        boolean capture;
+        String[] state;
+        try {
+            capture = nativeSearchPad(searchButtons | searchHat, searchLeft, searchRight, searchX, searchY);
+            state = nativeSearchPoll();
+        } catch (RuntimeException unavailable) {
+            closeSearch();
+            return;
+        }
+        String typed = state[0];
+        if (!typed.equals(searchShown)) {
+            searchShown = typed;
+            searchLine.setText(typed.isEmpty() ? t("Titre du jeu") : typed);
+            searchLine.setTextColor(typed.isEmpty() ? MUTED : INK);
+        }
+        if ("1".equals(state[2])) submitSearch(typed);
+        else if ("0".equals(state[1]) && !capture) closeSearch();
+    }
+
+    // A button of the controller or the remote, or a key of a real keyboard,
+    // while the search is open: all of them go to the keyboard.
+    private boolean searchKey(KeyEvent event) {
+        int key = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN, up = event.getAction() == KeyEvent.ACTION_UP;
+        if (isAlphabeticKeyboard(event)) {
+            if (key == KeyEvent.KEYCODE_ESCAPE) {
+                if (up) closeSearch();
+                return true;
+            }
+            String typed = null;
+            if (key == KeyEvent.KEYCODE_DEL) typed = "Backspace";
+            else if (key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) typed = "Enter";
+            else if (buttonMask(key) == 0) {
+                int character = event.getUnicodeChar();
+                if (character > 0) typed = new String(Character.toChars(character));
+            }
+            if (typed != null) {
+                if (down) {
+                    try { nativeSearchType(typed); }
+                    catch (RuntimeException unavailable) { }
+                    searchTick();
+                }
+                return true;
+            }
+        }
+        if (event.getDevice() != null && isGamepad(event)) controllerVendor = event.getDevice().getVendorId();
+        int mask = buttonMask(key);
+        // The remote: OK types the key, Back deletes (and closes once empty).
+        if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER ||
+            key == KeyEvent.KEYCODE_NUMPAD_ENTER) mask = 0x1000;
+        else if (key == KeyEvent.KEYCODE_BACK) mask = 0x2000;
+        else if (key == KeyEvent.KEYCODE_MENU) mask = 0x0010;
+        if (key == KeyEvent.KEYCODE_BUTTON_L2) searchLeft = down ? 255 : 0;
+        else if (key == KeyEvent.KEYCODE_BUTTON_R2) searchRight = down ? 255 : 0;
+        else if (mask == 0) return true;
+        else if (down) searchButtons |= mask;
+        else if (up) searchButtons &= ~mask;
+        searchTick();
+        return true;
+    }
+
+    // The system's keyboard, with the purple one turned off in the settings.
+    private void showSystemSearch() {
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -1338,7 +1510,7 @@ public final class MainActivity extends Activity {
             touchPad.setVisibility(View.GONE);
             player.addView(touchPad, new FrameLayout.LayoutParams(-1, -1));
         }
-        // The on-screen keyboard (L1 + L2 + R1 + R2) over everything else.
+        // The on-screen keyboard (View + Menu) over everything else.
         gameKeyboard = new GameKeyboardView(this, () -> controllerVendor);
         player.addView(gameKeyboard, new FrameLayout.LayoutParams(-1, -1));
         picture.getHolder().addCallback(new SurfaceHolder.Callback() {
@@ -1462,14 +1634,56 @@ public final class MainActivity extends Activity {
             event.getMetaState(), event.getDeviceId(), event.getScanCode(), event.getFlags(), event.getSource());
     }
 
-    // L1 + L2 + R1 + R2 in the catalog opens the search with the system keyboard.
+    // View + Menu in the catalog, once both are let go, opens the search with
+    // the purple keyboard.
     private void catalogChord() {
-        boolean all = chordL1 && chordR1 && chordL2 && chordR2;
-        if (all && !chordHeld && screen == Screen.CATALOG && active == null && nativeVirtualKeyboard()) showSearch();
-        chordHeld = all || (chordHeld && (chordL1 || chordR1 || chordL2 || chordR2));
+        if (chordView && chordMenu) {
+            chordHeld = true;
+        } else if (chordHeld && !chordView && !chordMenu) {
+            chordHeld = false;
+            if (screen == Screen.CATALOG && active == null && searchOverlay == null && nativeVirtualKeyboard()) showSearch();
+        }
+    }
+
+    // A pad Android has no layout for (a cheap USB retro pad) sends BUTTON_1 to
+    // BUTTON_12, numbered as on a PC: 1 top, 2 right, 3 bottom, 4 left, 5 / 6
+    // L1 / R1, 7 / 8 L2 / R2, 9 Select, 10 Start, 11 / 12 L3 / R3. A pad whose
+    // Select is a Back key: it is Select (View), as on the other pads, and not
+    // the remote's Back. The Back that Android adds for an unused B (a
+    // fallback) stays Back.
+    private static KeyEvent standardPadKey(KeyEvent event) {
+        if (!isGamepad(event)) return event;
+        int mapped;
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_BUTTON_1: mapped = KeyEvent.KEYCODE_BUTTON_Y; break;
+            case KeyEvent.KEYCODE_BUTTON_2: mapped = KeyEvent.KEYCODE_BUTTON_B; break;
+            case KeyEvent.KEYCODE_BUTTON_3: mapped = KeyEvent.KEYCODE_BUTTON_A; break;
+            case KeyEvent.KEYCODE_BUTTON_4: mapped = KeyEvent.KEYCODE_BUTTON_X; break;
+            case KeyEvent.KEYCODE_BUTTON_5: mapped = KeyEvent.KEYCODE_BUTTON_L1; break;
+            case KeyEvent.KEYCODE_BUTTON_6: mapped = KeyEvent.KEYCODE_BUTTON_R1; break;
+            case KeyEvent.KEYCODE_BUTTON_7: mapped = KeyEvent.KEYCODE_BUTTON_L2; break;
+            case KeyEvent.KEYCODE_BUTTON_8: mapped = KeyEvent.KEYCODE_BUTTON_R2; break;
+            case KeyEvent.KEYCODE_BUTTON_9: mapped = KeyEvent.KEYCODE_BUTTON_SELECT; break;
+            case KeyEvent.KEYCODE_BUTTON_10: mapped = KeyEvent.KEYCODE_BUTTON_START; break;
+            case KeyEvent.KEYCODE_BUTTON_11: mapped = KeyEvent.KEYCODE_BUTTON_THUMBL; break;
+            case KeyEvent.KEYCODE_BUTTON_12: mapped = KeyEvent.KEYCODE_BUTTON_THUMBR; break;
+            case KeyEvent.KEYCODE_BACK: {
+                InputDevice device = event.getDevice();
+                boolean pad = device != null &&
+                    (device.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+                mapped = pad && (event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0 ? KeyEvent.KEYCODE_BUTTON_SELECT : 0;
+                break;
+            }
+            default: mapped = 0;
+        }
+        if (mapped == 0) return event;
+        return new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), mapped,
+            event.getRepeatCount(), event.getMetaState(), event.getDeviceId(), event.getScanCode(),
+            event.getFlags(), event.getSource());
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        event = standardPadKey(event);
         // While the game loads: an arrow selects « Annuler le lancement du
         // jeu », OK or A presses the selected button. B or Back asks
         // « Êtes-vous sûr ? », and in that question means Non.
@@ -1519,6 +1733,10 @@ public final class MainActivity extends Activity {
             if (name != null) return true;
         }
         if (screen != Screen.PLAYER) event = swapFaceButtons(event);
+        if (searchOverlay != null) {
+            if (screen == Screen.CATALOG && active == null) return searchKey(event);
+            closeSearch();
+        }
         if (settingsScreen != null) {
             if (settingsScreen.getParent() == null) settingsScreen = null;
             else if (settingsScreen.handleKey(event)) return true;
@@ -1527,10 +1745,8 @@ public final class MainActivity extends Activity {
             controllerVendor = event.getDevice().getVendorId();
             boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
             switch (event.getKeyCode()) {
-                case KeyEvent.KEYCODE_BUTTON_L1 -> chordL1 = down;
-                case KeyEvent.KEYCODE_BUTTON_R1 -> chordR1 = down;
-                case KeyEvent.KEYCODE_BUTTON_L2 -> chordL2 = down;
-                case KeyEvent.KEYCODE_BUTTON_R2 -> chordR2 = down;
+                case KeyEvent.KEYCODE_BUTTON_SELECT -> chordView = down;
+                case KeyEvent.KEYCODE_BUTTON_START -> chordMenu = down;
                 default -> { return super.dispatchKeyEvent(event); }
             }
             catalogChord();
@@ -1787,12 +2003,24 @@ public final class MainActivity extends Activity {
             }
             return true;
         }
+        if (screen == Screen.CATALOG && searchOverlay != null && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
+            (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+            // The search's keyboard: the left stick and the D-pad move, the
+            // triggers change its size.
+            if (event.getDevice() != null) controllerVendor = event.getDevice().getVendorId();
+            searchX = axis(event, MotionEvent.AXIS_X);
+            searchY = -axis(event, MotionEvent.AXIS_Y);
+            searchLeft = trigger(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE);
+            searchRight = trigger(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS);
+            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X), hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            searchHat = (hatY < -0.5f ? 0x0001 : 0) | (hatY > 0.5f ? 0x0002 : 0) | (hatX < -0.5f ? 0x0004 : 0) |
+                        (hatX > 0.5f ? 0x0008 : 0);
+            searchTick();
+            return true;
+        }
         if (screen == Screen.CATALOG && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
             if (event.getDevice() != null) controllerVendor = event.getDevice().getVendorId();
-            chordL2 = trigger(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE) >= 128;
-            chordR2 = trigger(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS) >= 128;
-            catalogChord();
         }
         if (screen == Screen.PLAYER && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {

@@ -521,6 +521,36 @@ class Desktop final : public lunanx::ui::SceneHost
             target_->PopLayer();
             break;
         }
+        case Paint::Kind::Path:
+        {
+            if (paint.points.size() < 2) break;
+            ComPtr<ID2D1PathGeometry> geometry;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(factory_->CreatePathGeometry(geometry.GetAddressOf())) ||
+                FAILED(geometry->Open(sink.GetAddressOf())))
+                break;
+            sink->BeginFigure({paint.points[0].x, paint.points[0].y},
+                              paint.closed ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+            for (std::size_t i = 1; i < paint.points.size(); ++i)
+                sink->AddLine({paint.points[i].x, paint.points[i].y});
+            sink->EndFigure(paint.closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+            if (FAILED(sink->Close())) break;
+            if (paint.closed && (paint.color >> 24) != 0)
+            {
+                brush->SetColor(Color(paint.color, paint.opacity));
+                target_->FillGeometry(geometry.Get(), brush);
+            }
+            if (paint.stroke > 0 && (paint.stroke_color >> 24) != 0)
+            {
+                ComPtr<ID2D1StrokeStyle> style;
+                factory_->CreateStrokeStyle({D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                             D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_SOLID, 0},
+                                            nullptr, 0, style.GetAddressOf());
+                brush->SetColor(Color(paint.stroke_color, paint.opacity));
+                target_->DrawGeometry(geometry.Get(), brush, paint.stroke, style.Get());
+            }
+            break;
+        }
         case Paint::Kind::Icon:
         {
             const float side = std::min(box.w, box.h), unit = side / 24;

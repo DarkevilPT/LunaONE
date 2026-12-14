@@ -133,4 +133,32 @@ int main()
     paints = scene.Draw(1280, 720);
     assert(HasText(paints, "Esc") && HasText(paints, "Fenêtre"));
     scene.ToggleFullscreen();
+
+    // The whole interface follows the language chosen in the settings.
+    SetUiLanguage("de");
+    paints = scene.Draw(1280, 720);
+    assert(HasText(paints, "Alle Spiele") && HasText(paints, "SPIELEN") && HasText(paints, "Einstellungen"));
+    SetUiLanguage("fr");
+
+    // A phone keeps the same dashboard, in portrait proportions.
+    paints = scene.Draw(390, 844);
+    assert(HasText(paints, "Tous les jeux") && HasText(paints, "JOUER"));
+    const auto play = std::ranges::find_if(paints, [](const auto& paint) { return paint.text == "▶   JOUER"; });
+    assert(play != paints.end() && play->box.x >= 0 && play->box.x + play->box.w <= 390);
+
+    // Without an account, the Amazon forms open inside the dashboard.
+    SetUiLanguage("fr");
+    Host guest_host;
+    ui::LibraryScene guest(guest_host);
+    paints = guest.Draw(390, 844);
+    assert(HasText(paints, "Connexion Amazon") && HasText(paints, "Créer un code"));
+    const auto sign_in = std::ranges::find_if(paints, [](const auto& paint) { return paint.text == "Créer un code"; });
+    assert(sign_in != paints.end() && sign_in->box.x >= 0 && sign_in->box.x + sign_in->box.w <= 390);
+    // The phone settings are a strip of categories, one level at a time.
+    guest.Navigate(ui::Move::Menu, ui::InputDevice::Keyboard);
+    paints = guest.Draw(390, 844);
+    assert(HasText(paints, "Réglages") && HasText(paints, "Général") && HasText(paints, "Fermer"));
+    guest.Navigate(ui::Move::Right, ui::InputDevice::Keyboard);
+    paints = guest.Draw(390, 844);
+    assert(HasText(paints, "Manette"));
 }

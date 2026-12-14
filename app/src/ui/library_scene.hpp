@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The Google TV library (app/android/.../LibraryScreen.java) for the Windows
-// and Linux clients: layout, focus, panels, on-screen keyboard and the Luna
-// jobs behind them, written once. A platform draws the paints it returns and
-// forwards the mouse, keyboard and controller. The Mac client draws the same
-// screen with AppKit (app/apple/macos_catalog.mm).
+// The LunaONE dashboard for the Windows, Linux and FreeBSD clients: a space
+// console whose layout follows the window (a wide screen, a tablet or a
+// phone), the live wallpaper, the Amazon sign-in popup, the settings, the
+// panels, the on-screen keyboard and the Luna jobs behind them, written once.
+// A platform draws the paints it returns and forwards the mouse, keyboard and
+// controller. The Mac client draws its window with AppKit
+// (app/apple/macos_catalog.mm), and the Android client with its own views.
 #pragma once
 
 #include "input/controller_labels.hpp"
@@ -11,6 +13,7 @@
 #include "luna/luna_client.hpp"
 #include "ui/virtual_keyboard.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -173,19 +176,29 @@ class LibraryScene
     void Clickable(Box box, std::function<void(int)> action);
     float Width(const std::string& text, float size, Font font);
 
+    // The interface adapts to the window: a wide console, a tablet, or a phone
+    // in the hand. Navigation moves from the top bar to the bottom dock.
+    enum class Form { Wide, Tablet, Phone };
+    void Layout(float width, float height);
+    void DrawSpace(float width, float height);
     void DrawLoading();
-    void DrawLogin();
+    void DrawGuest();
+    void DrawSignIn();
     void DrawLibrary();
-    void DrawNavigation(const std::string& icon, const std::string& text, bool selected, float x, float y, float w,
-                        int index, std::function<void()> action, const std::string& avatar);
+    void DrawHeader();
+    void DrawDock();
+    void DrawNavigation(const Box& box, const std::string& icon, const std::string& text, bool selected, int index,
+                        std::function<void()> action, const std::string& avatar);
     void DrawCovers();
     void DrawDetails();
     void DrawPanel();
     void DrawKeyboard(float left, float top, float width);
     void Pill(Box box, const std::string& title, bool primary, bool focused, std::function<void()> action);
-    void LoginButton(float y, const std::string& title, bool primary, std::function<void()> action, float x = 88,
-                     float w = 480);
+    void SignInButton(const Box& box, const std::string& title, bool primary, std::function<void()> action);
+    void OpenSignIn();
+    void CloseSignIn();
     std::string Hints() const;
+    std::string CompactHints() const;
     std::string Name(input::PadButton button) const;
 
     // State changes.
@@ -194,6 +207,7 @@ class LibraryScene
     void OpenSection(int section);
     void CoverClicked(std::size_t index, int clicks);
     void LibraryMove(Move move);
+    void GuestMove(Move move);
     void LoginMove(Move move);
     void PanelMove(Move move);
     void KeyboardMove(Move move);
@@ -255,9 +269,29 @@ class LibraryScene
     std::size_t login_focus_ = 0, login_count_ = 0;
     InputDevice device_ = InputDevice::Mouse;
 
+    // The window's shape, and the room it gives every part of the screen.
+    Form form_ = Form::Wide;
+    bool dock_ = false;
+    float height_ = 720, margin_ = 64, header_h_ = 76, content_top_ = 96, hints_y_ = 690;
+    float heading_h_ = 34, card_width_ = 192, card_height_ = 256, card_gap_ = 22, covers_top_ = 148, details_top_ = 474;
+    float details_height_ = 200;
+    std::array<Box, 6> nav_boxes_ {};
+    Box sign_in_box_ {};
+    // Sign-in popup: the account forms, over the dashboard.
+    bool sign_in_open_ = true;
+    std::vector<std::function<void()>> sign_in_actions_;
+
     // Animations.
     float track_from_ = 0, track_to_ = 0, track_length_ = 0;
     Clock::time_point track_started_ {};
+
+    // The live wallpaper: stars, nebula and drifting covers.
+    Clock::time_point wall_start_ = Clock::now();
+    mutable Clock::time_point last_frame_ {};
+    // False while a game runs: the wallpaper stops redrawing behind it.
+    bool live_ = true;
+    // The wallpaper runs at full rate right after an input, then slows down.
+    Clock::time_point active_at_ = Clock::now();
     std::size_t grown_ = 0, shrinking_ = SIZE_MAX;
     Clock::time_point grow_started_ {};
     std::string backdrop_shown_, backdrop_previous_, backdrop_wanted_;

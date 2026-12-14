@@ -3,16 +3,11 @@ package app.lunacore.android;
 
 import android.app.Activity;
 import android.content.pm.PackageManager;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
-import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
-import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -22,13 +17,18 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+/**
+ * The LunaONE dashboard: the space console, sized in dp for phones, tablets and
+ * televisions. It shows the game library when signed in, a sign-in prompt
+ * inside the same dashboard when not, and a notification while it reconnects.
+ */
 final class LibraryScreen extends FrameLayout {
     static final class Content {
         record Game(String title, String cover, String backdrop, String offer, String metadata, String access) {}
@@ -46,6 +46,8 @@ final class LibraryScreen extends FrameLayout {
             for (int i = 3; i < fields.length; i += 6)
                 games.add(new Game(fields[i], fields[i + 1], fields[i + 2], fields[i + 3], fields[i + 4], fields[i + 5]));
         }
+
+        static Content empty() { return new Content(new String[]{"", "", ""}); }
     }
 
     interface Actions {
@@ -53,49 +55,49 @@ final class LibraryScreen extends FrameLayout {
         void play(int index);
         void section(int index);
         void search();
+        void login();
         void account();
         void settings();
         void cancel();
     }
 
     private static final int PAGE_SIZE = 10;
-    private static final int BACKGROUND = 0xff100d1d;
-    private static final int TEXT = 0xfffaf8ff;
-    private static final int SECONDARY = 0xffc7bdd4;
-    private static final int VIOLET = 0xffaa88ff;
-    private static final int GREEN = 0xff78e3bd;
-    private static final int INK = 0xff151125;
-    private static final int SHELL = 0xe818142b;
-    private static final String[] SECTIONS = {"Top 10", "Reprendre", "Tous les jeux", "Luna Premium"};
 
     private final Content content;
     private final Actions actions;
     private final Function<String, String> translate;
     private final Supplier<String> systemStatus;
-    private final boolean tv, simple;
+    private final boolean signedIn, tv, simple;
     private final int section;
     private final String query;
     private final ArrayList<View> controls = new ArrayList<>();
     private final ArrayList<FrameLayout> covers = new ArrayList<>();
-    private final Runnable rebuild = this::render;
-    private final Runnable delayedBackdrop = this::loadBackdrop;
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::updateSystemStatus;
+    private final Runnable rebuild = this::render;
+    private final Runnable hide = this::hideBanner;
+    private final Runnable backdropLoader = this::loadBackdrop;
+
     private int selected, first;
     private int insetLeft, insetTop, insetRight, insetBottom;
-    private float scale, offsetX, offsetY, width;
-    private boolean narrow, busy, cancelling;
-    private String message = "";
+    private boolean phone, large, busy, cancelling;
+    private float widthDp, heightDp;
+    private String message = "", banner = "";
+    private boolean bannerBusy;
     private ImageView backdrop;
-    private TextView title, metadata, offer, status, system;
+    private TextView title, offer, metadata, status, system;
     private Button play, cancel;
     private FrameLayout activeNav;
+    private LinearLayout bannerBox;
     private HorizontalScrollView strip;
     private android.widget.ScrollView listScroll;
 
-    LibraryScreen(Activity activity, Content content, int selected, int section, String query, boolean tv, boolean simple,
-                  Function<String, String> translate, Supplier<String> systemStatus, Actions actions) {
+    LibraryScreen(Activity activity, Content content, boolean signedIn, int selected, int section, String query,
+                  boolean tv, boolean simple, Function<String, String> translate, Supplier<String> systemStatus,
+                  Actions actions) {
         super(activity);
         this.content = content;
+        this.signedIn = signedIn;
         this.selected = content.games.isEmpty() ? 0 : Math.max(0, Math.min(selected, content.games.size() - 1));
         this.section = section;
         this.query = query;
@@ -104,7 +106,7 @@ final class LibraryScreen extends FrameLayout {
         this.translate = translate;
         this.systemStatus = systemStatus;
         this.actions = actions;
-        setBackgroundColor(BACKGROUND);
+        setBackgroundColor(SpaceTheme.SPACE);
         setOnApplyWindowInsetsListener((view, insets) -> {
             insetLeft = insets.getSystemWindowInsetLeft();
             insetTop = insets.getSystemWindowInsetTop();
@@ -115,28 +117,43 @@ final class LibraryScreen extends FrameLayout {
         });
     }
 
+    private String t(String key) { return translate.apply(key); }
+
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         scheduleRender();
     }
 
     @Override protected void onDetachedFromWindow() {
-        removeCallbacks(rebuild);
-        removeCallbacks(delayedBackdrop);
-        removeCallbacks(tick);
+        handler.removeCallbacks(rebuild);
+        handler.removeCallbacks(backdropLoader);
+        handler.removeCallbacks(tick);
         super.onDetachedFromWindow();
     }
 
-    private String t(String key) { return translate.apply(key); }
-
     private void scheduleRender() {
-        removeCallbacks(rebuild);
+        handler.removeCallbacks(rebuild);
         if (getWidth() > 0 && getHeight() > 0) post(rebuild);
     }
 
     void setStatus(String value) {
-        message = value;
+        message = value == null ? "" : value;
         if (status != null) status.setText(message);
+    }
+
+    /** A notification inside the dashboard, for reconnecting and for success. */
+    void setBanner(String text, boolean working) {
+        banner = text == null ? "" : text;
+        bannerBusy = working;
+        if (bannerBox != null) fillBanner();
+        handler.removeCallbacks(hide);
+        if (!banner.isEmpty() && !working) handler.postDelayed(hide, 3500);
+    }
+
+    private void hideBanner() {
+        banner = "";
+        bannerBusy = false;
+        if (bannerBox != null) fillBanner();
     }
 
     void setBusy(boolean value, boolean cancelling) {
@@ -146,129 +163,441 @@ final class LibraryScreen extends FrameLayout {
         if (cancel == null) return;
         cancel.setVisibility(busy ? VISIBLE : GONE);
         cancel.setEnabled(busy && !cancelling);
-        if (!tv) return;
-        if (cancel.isEnabled()) cancel.requestFocus();
-        else if (!busy && (findFocus() == null || findFocus() == cancel)) focusSelected();
+        if (tv && cancel.isEnabled()) cancel.requestFocus();
     }
 
     private void render() {
-        final float usableWidth = getWidth() - insetLeft - insetRight;
-        final float usableHeight = getHeight() - insetTop - insetBottom;
+        float usableWidth = getWidth() - insetLeft - insetRight;
+        float usableHeight = getHeight() - insetTop - insetBottom;
         if (usableWidth < 1 || usableHeight < 1) return;
-        narrow = usableWidth < usableHeight * 1.22f;
-        float designWidth = narrow ? 400 : 1280;
-        float designHeight = narrow ? 660 : 720;
-        scale = Math.min(usableWidth / designWidth, usableHeight / designHeight);
-        width = usableWidth / scale;
-        offsetX = insetLeft;
-        offsetY = insetTop + (usableHeight - designHeight * scale) / 2;
-        BitmapState oldImage = new BitmapState(backdrop);
+        float density = getResources().getDisplayMetrics().density;
+        widthDp = usableWidth / density;
+        heightDp = usableHeight / density;
+        phone = widthDp < 600;
+        large = !phone && widthDp >= 960;
+
         removeAllViews();
         controls.clear();
         covers.clear();
         activeNav = null;
         system = null;
+        bannerBox = null;
 
-        backdrop = new ImageView(getContext());
-        backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        if (oldImage.image != null) {
-            backdrop.setImageDrawable(oldImage.image);
-            backdrop.setTag(oldImage.key);
-        }
-        addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
-        View shade = new View(getContext());
-        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xbd110f1d, 0x55100d1c, 0x28100c17, 0xd8090612, 0xff090611}));
-        addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        addBackdrop();
         addHeader();
-        addNavigation();
-        addHeading();
-        addCarousel();
-        addDetails();
-        addFooter(designHeight);
+        if (phone) addDock();
+        else if (!large) addTabs();
+        addBanner();
+        if (!signedIn) addWelcome();
+        else if (content.games.isEmpty()) addEmptyState();
+        else {
+            addHeading();
+            addCarousel();
+            addDetails();
+        }
+        addFooter();
+
         refreshSelection(true);
         setBusy(busy, cancelling);
         updateSystemStatus();
     }
 
+    private void addBackdrop() {
+        addView(new SpaceTheme.Backdrop(getContext()), fullFrame());
+        if (!signedIn || content.games.isEmpty()) return;
+        backdrop = new ImageView(getContext());
+        backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        addView(backdrop, fullFrame());
+        View shade = new View(getContext());
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xbd0b1020, 0x55101830, 0x28101830, 0xd9060a18, 0xff060a18}));
+        addView(shade, fullFrame());
+    }
+
+    private FrameLayout.LayoutParams fullFrame() {
+        FrameLayout.LayoutParams frame = new FrameLayout.LayoutParams(-1, -1);
+        frame.leftMargin = insetLeft;
+        frame.topMargin = insetTop;
+        frame.rightMargin = insetRight;
+        frame.bottomMargin = insetBottom;
+        return frame;
+    }
+
+    private float margin() { return phone ? 18 : large ? 40 : 28; }
+
+    private float headerHeight() { return phone ? 56 : large ? 76 : 64; }
+
+    private float contentTop() {
+        if (phone) return headerHeight() + 10;
+        if (large) return headerHeight() + 8;
+        return headerHeight() + 8 + 54 + 10;
+    }
+
+    private float hintsY() {
+        if (phone) return heightDp - 76 - 20;
+        return heightDp - 26;
+    }
+
     private void addHeader() {
-        float left = narrow ? 23 : 40;
-        ImageView logo = new ImageView(getContext());
-        logo.setImageResource(R.drawable.luna_icon);
-        logo.setBackground(TvUi.shape(SHELL, px(12), 0, 0));
-        logo.setClipToOutline(true);
-        logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        place(this, logo, left, 21, 46, 46, true);
-        TextView name = label("LunaONE", 25, TEXT, true);
-        place(this, name, left + 56, 21, 143, 46, true);
+        View glass = new View(getContext());
+        glass.setBackgroundColor(0xe6080e20);
+        place(this, glass, 0, 0, widthDp, headerHeight());
 
-        navigation("account", t("Compte"), false, width - (narrow ? 144 : 241), 7,
-            narrow ? 66 : 86, actions::account, content.avatar);
-        navigation("settings", t("Réglages"), false, width - (narrow ? 74 : 133), 7,
-            narrow ? 66 : 86, actions::settings, "");
+        float logo = phone ? 36 : large ? 46 : 40;
+        float logoX = margin(), logoY = (headerHeight() - logo) / 2;
+        ImageView icon = new ImageView(getContext());
+        icon.setImageResource(R.drawable.luna_icon);
+        icon.setBackground(SpaceTheme.shape(SpaceTheme.GLASS, px(logo * .3f), 0, 0));
+        icon.setClipToOutline(true);
+        icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        place(this, icon, logoX, logoY, logo, logo);
 
-        if (!narrow) {
-            system = label("", 15, TEXT, false);
-            system.setGravity(Gravity.CENTER);
-            system.setBackground(TvUi.shape(SHELL, px(30), px(1), 0x668e80a6));
-            place(this, system, width - 638, 20, 372, 48, true);
+        TextView name = SpaceTheme.label(getContext(), "LunaONE", phone ? 20 : large ? 24 : 22,
+            SpaceTheme.TEXT, true);
+        place(this, name, logoX + logo + (phone ? 8 : 12), logoY, phone ? 110 : 170, logo);
+
+        if (large) addTabsInline();
+        else if (phone) addStatus(widthDp - margin(), headerHeight());
+        // A tablet adds the account and settings discs with its tab row.
+    }
+
+    private void addTabsInline() {
+        float x = margin() + 200;
+        addTab(x, t("Top 10"), "trophy", section == 0 && query.isEmpty(), 0, false);
+        // The tabs are placed with their measured widths, one after another.
+        float width = tabWidth(t("Top 10"));
+        addTab(x + width + 6, t("Reprendre"), "clock", section == 1 && query.isEmpty(), 1, false);
+        x += width + 6 + tabWidth(t("Reprendre")) + 6;
+        addTab(x, t("Tous les jeux"), "grid", section >= 2 && query.isEmpty(), 2, false);
+        x += tabWidth(t("Tous les jeux")) + 6;
+        addTab(x, t("Rechercher"), "search", !query.isEmpty(), 3, false);
+        addHeaderActions();
+    }
+
+    private float tabWidth(String text) {
+        float size = 14;
+        return Math.min(180, text.length() * size * .62f + 52);
+    }
+
+    private void addTabs() {
+        float margin = margin();
+        float total = widthDp - margin * 2;
+        float item = Math.min(140, total / 4);
+        float x = margin + (total - item * 4) / 2;
+        float y = headerHeight() + 6;
+        View glass = new View(getContext());
+        glass.setBackground(SpaceTheme.shape(0xf20c1329, px(20), 0, 0));
+        place(this, glass, x - 8, y - 2, item * 4 + 16, 54);
+        String[] labels = {t("Top 10"), t("Reprendre"), t("Tous les jeux"), t("Rechercher")};
+        String[] icons = {"trophy", "clock", "grid", "search"};
+        for (int i = 0; i < 4; i++) addTab(x + i * item, labels[i], icons[i],
+            i == 3 ? !query.isEmpty() : (i < 2 ? section == i : section >= 2) && query.isEmpty(), i, true, item);
+        addHeaderActions();
+    }
+
+    private void addTab(float x, String text, String icon, boolean selected, int index, boolean inline) {
+        addTab(x, text, icon, selected, index, inline, 0);
+    }
+
+    private void addTab(float x, String text, String icon, boolean selected, int index, boolean inline, float width) {
+        FrameLayout box = new FrameLayout(getContext());
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setContentDescription(text);
+        box.setId(View.generateViewId());
+        float w = width > 0 ? width : tabWidth(text);
+        float h = 42;
+        float glyph = 18;
+        if (inline) {
+            // Tablet row: icon over a caption.
+            glyph = 20;
+            LineIcon glyphView = new LineIcon(getContext(), icon, selected ? SpaceTheme.CYAN : SpaceTheme.TEXT);
+            place(box, glyphView, (w - glyph) / 2, 6, glyph, glyph);
+            TextView caption = SpaceTheme.label(getContext(), text, 10, selected ? SpaceTheme.TEXT : SpaceTheme.SECONDARY,
+                true, Gravity.CENTER);
+            place(box, caption, 0, 28, w, 22);
+            box.setBackground(SpaceTheme.shape(selected ? SpaceTheme.CYAN_FAINT : Color.TRANSPARENT, px(14),
+                selected ? px(1.4f) : 0, SpaceTheme.CYAN));
+        } else {
+            LineIcon glyphView = new LineIcon(getContext(), icon, selected ? SpaceTheme.CYAN : SpaceTheme.TEXT);
+            place(box, glyphView, 14, (h - glyph) / 2, glyph, glyph);
+            TextView caption = SpaceTheme.label(getContext(), text, 14, selected ? SpaceTheme.TEXT : SpaceTheme.SECONDARY,
+                true);
+            caption.setGravity(Gravity.CENTER_VERTICAL);
+            place(box, caption, 14 + glyph + 8, 0, w - glyph - 32, h);
+            box.setBackground(SpaceTheme.shape(selected ? SpaceTheme.CYAN_FAINT : Color.TRANSPARENT, px(22),
+                selected ? px(1.4f) : 0, SpaceTheme.CYAN));
+        }
+        box.setOnFocusChangeListener((view, focused) -> box.setBackground(SpaceTheme.shape(
+            focused || selected ? SpaceTheme.CYAN_FAINT : Color.TRANSPARENT, px(14),
+            focused || selected ? px(1.6f) : 0, SpaceTheme.CYAN)));
+        box.setOnClickListener(view -> {
+            if (busy) return;
+            if (!signedIn || index == 3) actions.search();
+            else actions.section(index);
+        });
+        controls.add(box);
+        if (selected) activeNav = box;
+        float y;
+        if (inline) y = headerHeight() + 6;
+        else y = 16;
+        place(this, box, x, y, w, inline ? 54 : 42);
+    }
+
+    private void addHeaderActions() {
+        float size = large ? 64 : 56;
+        float x = widthDp - margin() - size;
+        accountAction(x, size);
+        settingsAction(x - size - 10, size);
+    }
+
+    private void accountAction(float x, float size) {
+        FrameLayout box = new FrameLayout(getContext());
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setContentDescription(t("Compte"));
+        box.setId(View.generateViewId());
+        float disc = size - 14;
+        FrameLayout holder = new FrameLayout(getContext());
+        holder.setBackground(SpaceTheme.shape(SpaceTheme.GLASS, px(disc / 2), px(1), SpaceTheme.RING));
+        holder.setClipToOutline(true);
+        place(box, holder, (size - disc) / 2, 1, disc, disc);
+        if (!content.avatar.isEmpty()) {
+            ImageView photo = new ImageView(getContext());
+            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            place(holder, photo, 0, 0, disc, disc);
+            Artwork.show(photo, content.avatar);
+        } else {
+            LineIcon icon = new LineIcon(getContext(), "account", SpaceTheme.TEXT);
+            place(holder, icon, disc / 4, disc / 4, disc / 2, disc / 2);
+        }
+        TextView caption = SpaceTheme.label(getContext(), t("Compte"), 10, SpaceTheme.SECONDARY, true, Gravity.CENTER);
+        place(box, caption, 0, disc + 2, size, 16);
+        box.setOnClickListener(view -> {
+            if (busy) return;
+            actions.account();
+        });
+        controls.add(box);
+        place(this, box, x, 8, size, size);
+    }
+
+    private void settingsAction(float x, float size) {
+        FrameLayout box = new FrameLayout(getContext());
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setContentDescription(t("Réglages"));
+        box.setId(View.generateViewId());
+        float disc = size - 14;
+        FrameLayout holder = new FrameLayout(getContext());
+        holder.setBackground(SpaceTheme.shape(SpaceTheme.GLASS, px(disc / 2), px(1), SpaceTheme.RING));
+        LineIcon icon = new LineIcon(getContext(), "settings", SpaceTheme.TEXT);
+        place(holder, icon, disc / 4, disc / 4, disc / 2, disc / 2);
+        place(box, holder, (size - disc) / 2, 1, disc, disc);
+        TextView caption = SpaceTheme.label(getContext(), t("Réglages"), 10, SpaceTheme.SECONDARY, true, Gravity.CENTER);
+        place(box, caption, 0, disc + 2, size, 16);
+        box.setOnClickListener(view -> {
+            if (busy) return;
+            actions.settings();
+        });
+        controls.add(box);
+        place(this, box, x, 8, size, size);
+    }
+
+    private void addStatus(float rightEdge, float height) {
+        TextView summary = SpaceTheme.label(getContext(), "", 11, SpaceTheme.SECONDARY, false, Gravity.CENTER);
+        summary.setBackground(SpaceTheme.shape(SpaceTheme.GLASS, px(14), px(1), SpaceTheme.RING));
+        float w = phone ? 122 : large ? 230 : 160;
+        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, phone ? 10 : 11);
+        float x = Math.max(margin(), rightEdge - w - 12);
+        place(this, summary, x, (height - 26) / 2, w, 26);
+        system = summary;
+    }
+
+    private void addDock() {
+        float dockH = 76, x = margin(), y = heightDp - dockH - 12;
+        View glass = new View(getContext());
+        glass.setBackground(SpaceTheme.shape(0xf20c1329, px(26), px(1.2f), SpaceTheme.RING));
+        place(this, glass, x, y, widthDp - margin() * 2, dockH);
+        float inner = widthDp - margin() * 2 - 12, item = inner / 6;
+        String[] labels = {t("Top 10"), t("Reprendre"), t("Tous les jeux"), t("Rechercher"), t("Compte"), t("Réglages")};
+        String[] icons = {"trophy", "clock", "grid", "search", "account", "settings"};
+        for (int i = 0; i < 6; i++) {
+            boolean selected = i < 3 ? (i < 2 ? section == i : section >= 2) && query.isEmpty() :
+                i == 3 && !query.isEmpty();
+            dockItem(x + 6 + i * item, y + 4, item, dockH - 8, labels[i], icons[i], i, selected);
         }
     }
 
-    private void addNavigation() {
-        boolean searching = !query.isEmpty();
-        float left = narrow ? 4 : 35;
-        float step = narrow ? (width - 8) / 4 : 111;
-        float y = narrow ? 87 : 78;
-        // « Tous les jeux » holds the whole catalog, Luna Premium included.
-        navigation("trophy", SECTIONS[0], section == 0 && !searching, left, y, step,
-            () -> actions.section(0), "");
-        navigation("clock", t(SECTIONS[1]), section == 1 && !searching, left + step, y, step,
-            () -> actions.section(1), "");
-        navigation("grid", t(SECTIONS[2]), section >= 2 && !searching, left + 2 * step, y, step,
-            () -> actions.section(2), "");
-        navigation("search", t("Rechercher"), searching, left + 3 * step, y, step, actions::search, "");
+    private void dockItem(float x, float y, float w, float h, String text, String icon, int index, boolean selected) {
+        FrameLayout box = new FrameLayout(getContext());
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setContentDescription(text);
+        box.setId(View.generateViewId());
+        float glyph = 22;
+        LineIcon view = new LineIcon(getContext(), icon, selected ? SpaceTheme.CYAN : SpaceTheme.TEXT);
+        place(box, view, (w - glyph) / 2, 6, glyph, glyph);
+        TextView caption = SpaceTheme.label(getContext(), text, 8.5f, selected ? SpaceTheme.TEXT : SpaceTheme.SECONDARY,
+            true, Gravity.CENTER);
+        caption.setSingleLine(false);
+        caption.setMaxLines(2);
+        caption.setEllipsize(TextUtils.TruncateAt.END);
+        place(box, caption, 2, 30, w - 4, 30);
+        Runnable decorate = () -> box.setBackground(SpaceTheme.shape(
+            selected ? SpaceTheme.CYAN_FAINT : Color.TRANSPARENT, px(16),
+            selected || box.hasFocus() ? px(1.6f) : 0, SpaceTheme.CYAN));
+        box.setOnFocusChangeListener((v, focused) -> decorate.run());
+        decorate.run();
+        box.setOnClickListener(v -> {
+            if (busy) return;
+            if (index == 3) actions.search();
+            else if (index == 4) actions.account();
+            else if (index == 5) actions.settings();
+            else if (!signedIn) actions.login();
+            else actions.section(index);
+        });
+        controls.add(box);
+        if (selected) activeNav = box;
+        place(this, box, x, y, w, h);
+    }
+
+    private void addBanner() {
+        bannerBox = new LinearLayout(getContext());
+        bannerBox.setOrientation(LinearLayout.HORIZONTAL);
+        bannerBox.setGravity(Gravity.CENTER_VERTICAL);
+        bannerBox.setBackground(SpaceTheme.shape(0xf2101830, px(18), px(1.4f), SpaceTheme.CYAN));
+        float w = Math.min(widthDp - margin() * 2, 420);
+        // Above the phone dock, under the header everywhere else.
+        float y = phone ? heightDp - 76 - 12 - 48 : headerHeight() + 8;
+        place(this, bannerBox, (widthDp - w) / 2, y, w, 40);
+        fillBanner();
+    }
+
+    private void fillBanner() {
+        if (bannerBox == null) return;
+        bannerBox.removeAllViews();
+        bannerBox.setVisibility(banner.isEmpty() ? GONE : VISIBLE);
+        if (banner.isEmpty()) return;
+        if (bannerBusy) {
+            ProgressBar spinner = new ProgressBar(getContext());
+            spinner.setIndeterminate(true);
+            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(SpaceTheme.CYAN));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(px(20), px(20));
+            size.setMarginStart(px(14));
+            size.setMarginEnd(px(8));
+            bannerBox.addView(spinner, size);
+        }
+        TextView text = SpaceTheme.label(getContext(), banner, 12, SpaceTheme.TEXT, true);
+        text.setSingleLine(false);
+        text.setMaxLines(2);
+        text.setPadding(px(bannerBusy ? 0 : 14), 0, px(14), 0);
+        bannerBox.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        bannerBox.setAlpha(0f);
+        bannerBox.animate().alpha(1f).setDuration(160).start();
+    }
+
+    private void addWelcome() {
+        float w = Math.min(widthDp - margin() * 2, phone ? 380 : 640);
+        float h = Math.min(phone ? 320 : 300, hintsY() - contentTop() - 12);
+        float x = (widthDp - w) / 2, y = contentTop() + Math.max(0, (hintsY() - contentTop() - h) / 2);
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(px(22), px(22), px(22), px(20));
+        card.setBackground(SpaceTheme.shape(0xf2101830, px(24), px(1.6f), SpaceTheme.RING));
+        TextView eyebrow = SpaceTheme.label(getContext(), t("Connexion Amazon"), 11, SpaceTheme.CYAN, true);
+        card.addView(eyebrow);
+        TextView title = SpaceTheme.label(getContext(), t("Ton espace de jeu Luna"),
+            phone ? 24 : 26, SpaceTheme.TEXT, true);
+        title.setSingleLine(false);
+        title.setMaxLines(2);
+        LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(-1, -2);
+        titleSize.topMargin = px(8);
+        card.addView(title, titleSize);
+        TextView tagline = SpaceTheme.label(getContext(),
+            t("Connecte ton compte Amazon pour parcourir le catalogue et lancer une partie."),
+            phone ? 13 : 14, SpaceTheme.SECONDARY, false);
+        tagline.setSingleLine(false);
+        tagline.setMaxLines(3);
+        LinearLayout.LayoutParams taglineSize = new LinearLayout.LayoutParams(-1, -2);
+        taglineSize.topMargin = px(10);
+        card.addView(tagline, taglineSize);
+        View spacer = new View(getContext());
+        card.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1));
+        Button signIn = SpaceTheme.button(getContext(), t("Se connecter"), true, actions::login);
+        LinearLayout.LayoutParams signInSize = new LinearLayout.LayoutParams(-1, px(50));
+        signInSize.topMargin = px(12);
+        card.addView(signIn, signInSize);
+        Button settings = SpaceTheme.button(getContext(), t("Réglages"), false, actions::settings);
+        LinearLayout.LayoutParams settingsSize = new LinearLayout.LayoutParams(-1, px(44));
+        settingsSize.topMargin = px(8);
+        card.addView(settings, settingsSize);
+        controls.add(signIn);
+        controls.add(settings);
+        addView(card, frame(x, y, w, h));
+        if (tv) card.post(signIn::requestFocus);
+    }
+
+    private void addEmptyState() {
+        float w = Math.min(widthDp - margin() * 2, 560);
+        float h = Math.min(220, hintsY() - contentTop() - 12);
+        float x = (widthDp - w) / 2, y = contentTop() + Math.max(0, (hintsY() - contentTop() - h) / 2);
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(SpaceTheme.shape(0x66101830, px(22), px(1), SpaceTheme.RING));
+        LineIcon icon = new LineIcon(getContext(), "grid", SpaceTheme.SECONDARY);
+        card.addView(icon, new LinearLayout.LayoutParams(px(40), px(40)));
+        TextView title = SpaceTheme.label(getContext(), t("Catalogue indisponible"), 18, SpaceTheme.TEXT, true,
+            Gravity.CENTER);
+        LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(-1, -2);
+        titleSize.topMargin = px(12);
+        card.addView(title, titleSize);
+        TextView detail = SpaceTheme.label(getContext(), message, 12, SpaceTheme.SECONDARY, false, Gravity.CENTER);
+        detail.setSingleLine(false);
+        detail.setMaxLines(3);
+        card.addView(detail);
+        addView(card, frame(x, y, w, h));
     }
 
     private void addHeading() {
-        float left = narrow ? 24 : 64;
-        float y = narrow ? 177 : 157;
+        float left = margin();
+        float y = contentTop();
         View accent = new View(getContext());
-        accent.setBackground(TvUi.shape(VIOLET, px(2), 0, 0));
-        place(this, accent, left, y + 8, 4, 20, true);
+        accent.setBackground(SpaceTheme.shape(SpaceTheme.CYAN, px(2), 0, 0));
+        place(this, accent, left, y + 8, 4, 22);
         String heading = query.isEmpty() ? t(SECTIONS[section]) : t("Rechercher");
-        String count = t("{} jeux").replace("{}", Integer.toString(content.games.size()));
-        LinearLayout info = new LinearLayout(getContext());
-        info.setGravity(Gravity.CENTER_VERTICAL);
-        info.addView(label(heading, 20, TEXT, true));
-        TextView amount = label(count, 15, SECONDARY, false);
-        amount.setPadding(px(14), 0, 0, 0);
-        info.addView(amount);
-        float widthForHeading = narrow ? width - left * 2 - 18 : Math.min(510, width / 2 - left);
-        place(this, info, left + 16, y, widthForHeading, 36, true);
-
-        status = label(message, narrow ? 13 : 14, SECONDARY, false);
-        status.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        TextView titleView = SpaceTheme.label(getContext(), heading, phone ? 20 : 22, SpaceTheme.TEXT, true);
+        place(this, titleView, left + 14, y, phone ? widthDp * .5f : widthDp * .4f, 40);
+        if (!content.games.isEmpty()) {
+            String count = t("{} jeux").replace("{}", Integer.toString(content.games.size()));
+            TextView amount = SpaceTheme.label(getContext(), count, 11, SpaceTheme.CYAN, true, Gravity.CENTER);
+            amount.setBackground(SpaceTheme.shape(SpaceTheme.CYAN_FAINT, px(12), px(1), SpaceTheme.RING));
+            float w = count.length() * 11 * .62f + 22;
+            place(this, amount, left + 14 + heading.length() * (phone ? 11.4f : 12.6f) + 10, y + 9, w, 22);
+        }
+        status = SpaceTheme.label(getContext(), message, 12, SpaceTheme.SECONDARY, false, Gravity.END);
         status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        if (narrow) place(this, status, left, 612, width - left * 2, 28, true);
-        else place(this, status, width / 2, y, width / 2 - left, 36, true);
+        place(this, status, left, y + (phone ? 28 : 0), widthDp - left * 2, phone ? 22 : 40);
     }
 
     private void addCarousel() {
-        float cardWidth = narrow ? 148 : 192;
-        float cardHeight = narrow ? 198 : 256;
-        float start = narrow ? 24 : 64;
-        float y = narrow ? 224 : 211;
-        float rowHeight = cardHeight + 24;
+        float start = margin();
+        float y = contentTop() + 44;
+        float available = hintsY() - y - 12;
+        float detailsHeight = phone ? 210 : large ? 180 : 160;
+        float cardHeight = Math.min(phone ? 350 : large ? 300 : 260, available - detailsHeight - 16);
+        cardHeight = Math.max(110, cardHeight);
+        float cardWidth = cardHeight * .75f;
+
         LinearLayout track = new LinearLayout(getContext());
         if (simple) {
-            cardWidth = Math.min(width - 2 * start - 8, 590);
-            cardHeight = 42;
+            cardWidth = Math.min(widthDp - 2 * start - 8, 620);
+            cardHeight = 48;
             listScroll = new android.widget.ScrollView(getContext());
             listScroll.setFocusable(false);
+            listScroll.setVerticalScrollBarEnabled(false);
             track.setOrientation(LinearLayout.VERTICAL);
-            track.setPadding(px(4), px(4), px(4), px(4));
-            place(this, listScroll, start, y, cardWidth + 8, rowHeight, true);
+            place(this, listScroll, start, y, cardWidth + 8, available);
             listScroll.addView(track, new android.widget.ScrollView.LayoutParams(-1, -2));
         } else {
             strip = new HorizontalScrollView(getContext());
@@ -276,7 +605,7 @@ final class LibraryScreen extends FrameLayout {
             strip.setClipToPadding(false);
             strip.setHorizontalScrollBarEnabled(false);
             strip.setFocusable(false);
-            place(this, strip, 0, y, width, rowHeight, true);
+            place(this, strip, 0, y, widthDp, cardHeight + 20);
             track.setGravity(Gravity.CENTER_VERTICAL);
             track.setClipChildren(false);
             track.setPadding(px(start), 0, px(start), 0);
@@ -295,10 +624,11 @@ final class LibraryScreen extends FrameLayout {
             cover.setClipToOutline(true);
             updateCover(cover, i == selected);
             boolean ranked = section == 0 && query.isEmpty();
-            String title = simple && ranked ? "#" + (i + 1) + "  " + game.title() : game.title();
-            TextView placeholder = label(title, 18, TEXT, true);
-            placeholder.setGravity(simple ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.CENTER);
+            String label = simple && ranked ? "#" + (i + 1) + "  " + game.title() : game.title();
+            TextView placeholder = SpaceTheme.label(getContext(), label, simple ? 16 : 14, SpaceTheme.SECONDARY, true);
             placeholder.setSingleLine(false);
+            placeholder.setMaxLines(3);
+            placeholder.setGravity(simple ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.CENTER);
             placeholder.setPadding(px(8), 0, px(8), 0);
             cover.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
             if (!simple) {
@@ -306,78 +636,100 @@ final class LibraryScreen extends FrameLayout {
                 portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 cover.addView(portrait, new FrameLayout.LayoutParams(-1, -1));
                 Artwork.show(portrait, game.cover());
-                if (section == 0 && query.isEmpty()) {
-                    TextView rank = label("#" + (i + 1), 14, Color.WHITE, true);
-                    rank.setGravity(Gravity.CENTER);
-                    rank.setBackground(TvUi.shape(0xff6f42ea, px(15), 0, 0));
-                    place(cover, rank, 11, 11, 37, 26, false);
+                if (ranked) {
+                    TextView rank = SpaceTheme.label(getContext(), "#" + (i + 1), 12, Color.WHITE, true, Gravity.CENTER);
+                    rank.setBackground(SpaceTheme.shape(0xcc7a5cff, px(12), 0, 0));
+                    place(cover, rank, 8, 8, 36, 24);
                 }
                 if (game.access().equals("locked")) {
-                    LineIcon lock = new LineIcon(getContext(), "lock", TEXT);
-                    lock.setBackground(TvUi.shape(SHELL, px(12), 0, 0));
-                    place(cover, lock, cardWidth - 35, 9, 26, 26, false);
+                    LineIcon lock = new LineIcon(getContext(), "lock", SpaceTheme.TEXT);
+                    lock.setBackground(SpaceTheme.shape(0xdd080e20, px(13), px(1), SpaceTheme.RING));
+                    place(cover, lock, cardWidth - 34, 8, 26, 26);
                 }
             }
-            cover.setOnFocusChangeListener((view, focused) -> {
-                if (focused && !busy) select(index, false);
-            });
+            cover.setOnFocusChangeListener((view, focused) -> updateCover(cover, focused || index == selected));
             cover.setOnClickListener(view -> {
                 if (busy) return;
                 if (tv || index == selected) actions.play(index);
                 else select(index, false);
             });
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(px(cardWidth), px(cardHeight));
-            if (simple) size.bottomMargin = px(5);
-            else size.rightMargin = px(narrow ? 14 : 22);
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(px(simple ? cardWidth : cardWidth),
+                px(simple ? cardHeight : cardHeight));
+            if (simple) size.bottomMargin = px(6);
+            else size.rightMargin = px(cardWidth * .12f);
             track.addView(cover, size);
             covers.add(cover);
             controls.add(cover);
         }
         if (covers.isEmpty()) {
-            TextView empty = label(t("Aucun jeu dans cette rubrique."), 24, SECONDARY, false);
-            place(this, empty, start, y + 47, width - start * 2, 56, true);
+            TextView empty = SpaceTheme.label(getContext(), t("Aucun jeu dans cette rubrique."), 18,
+                SpaceTheme.SECONDARY, false);
+            place(this, empty, start + 10, y + 40, widthDp - start * 2, 40);
         }
     }
 
     private void addDetails() {
-        float left = narrow ? 24 : 64;
-        float y = narrow ? 457 : 495;
-        float available = width - left * 2;
-        title = label("", narrow ? 26 : 34, TEXT, true);
-        place(this, title, left, y, available, narrow ? 42 : 54, true);
+        float left = margin();
+        float detailsHeight = phone ? 210 : large ? 180 : 160;
+        float y = hintsY() - detailsHeight - 4;
+        float w = widthDp - left * 2;
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(px(18), px(12), px(18), px(12));
+        card.setBackground(SpaceTheme.shape(0xcc0c1428, px(20), px(1.2f), SpaceTheme.RING));
+        title = SpaceTheme.label(getContext(), "", phone ? 23 : large ? 28 : 24, SpaceTheme.TEXT, true);
+        title.setSingleLine(false);
+        title.setMaxLines(2);
+        card.addView(title);
         LinearLayout line = new LinearLayout(getContext());
         line.setGravity(Gravity.CENTER_VERTICAL);
-        offer = label("", narrow ? 13 : 15, GREEN, true);
-        metadata = label("", narrow ? 13 : 15, SECONDARY, false);
+        offer = SpaceTheme.label(getContext(), "", 11, SpaceTheme.GREEN, true, Gravity.CENTER);
+        offer.setBackground(SpaceTheme.shape(0x336ef0c8, px(11), px(1), SpaceTheme.GREEN));
+        offer.setPadding(px(10), px(3), px(10), px(3));
+        metadata = SpaceTheme.label(getContext(), "", 11, SpaceTheme.SECONDARY, false);
         line.addView(offer);
-        line.addView(metadata, new LinearLayout.LayoutParams(0, -1, 1));
-        place(this, line, left, y + (narrow ? 40 : 51), available, 32, true);
-
-        float controlsY = narrow ? 548 : 594;
-        play = pill("▶   " + t("JOUER"), true, () -> actions.play(selected));
-        play.setId(View.generateViewId());
-        place(this, play, left, controlsY, narrow ? 165 : 220, 52, true);
-        cancel = pill(t("Annuler"), false, actions::cancel);
-        controls.remove(cancel);
-        place(this, cancel, width - left - 134, controlsY, 134, 52, true);
-
+        LinearLayout.LayoutParams metaSize = new LinearLayout.LayoutParams(0, -2, 1);
+        metaSize.setMarginStart(px(8));
+        line.addView(metadata, metaSize);
+        LinearLayout.LayoutParams lineSize = new LinearLayout.LayoutParams(-1, -2);
+        lineSize.topMargin = px(6);
+        card.addView(line, lineSize);
+        View spacer = new View(getContext());
+        card.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout bar = new LinearLayout(getContext());
+        bar.setGravity(Gravity.CENTER_VERTICAL);
         int count = content.games.size();
         if (count > PAGE_SIZE) {
             int pages = (count + PAGE_SIZE - 1) / PAGE_SIZE;
             int page = first / PAGE_SIZE;
-            float x = left + (narrow ? 176 : 244);
-            Button before = pill("‹", false, () -> turnPage(-1));
-            before.setContentDescription(t("Page précédente"));
-            place(this, before, x, controlsY + 4, 42, 44, true);
+            Button before = pageButton("‹", -1);
             before.setVisibility(page > 0 ? VISIBLE : INVISIBLE);
-            TextView index = label((page + 1) + " / " + pages, 15, SECONDARY, true);
-            index.setGravity(Gravity.CENTER);
-            place(this, index, x + 46, controlsY + 4, 62, 44, true);
-            Button after = pill("›", false, () -> turnPage(1));
-            after.setContentDescription(t("Page suivante"));
-            place(this, after, x + 112, controlsY + 4, 42, 44, true);
+            bar.addView(before, new LinearLayout.LayoutParams(px(34), px(34)));
+            TextView index = SpaceTheme.label(getContext(), (page + 1) + " / " + pages, 11,
+                SpaceTheme.SECONDARY, true, Gravity.CENTER);
+            bar.addView(index, new LinearLayout.LayoutParams(px(58), px(34)));
+            Button after = pageButton("›", 1);
             after.setVisibility(page + 1 < pages ? VISIBLE : INVISIBLE);
+            bar.addView(after, new LinearLayout.LayoutParams(px(34), px(34)));
         }
+        View fill = new View(getContext());
+        bar.addView(fill, new LinearLayout.LayoutParams(0, 1, 1));
+        play = SpaceTheme.button(getContext(), "▶   " + t("JOUER"), true, () -> actions.play(selected));
+        play.setId(View.generateViewId());
+        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        LinearLayout.LayoutParams playSize = new LinearLayout.LayoutParams(phone ? -1 : px(210), px(48));
+        playSize.setMarginStart(px(8));
+        bar.addView(play, playSize);
+        cancel = SpaceTheme.button(getContext(), t("Annuler"), false, actions::cancel);
+        cancel.setVisibility(GONE);
+        LinearLayout.LayoutParams cancelSize = new LinearLayout.LayoutParams(phone ? px(110) : px(120), px(44));
+        cancelSize.setMarginStart(px(8));
+        bar.addView(cancel, cancelSize);
+        controls.remove(cancel);
+        LinearLayout.LayoutParams barSize = new LinearLayout.LayoutParams(-1, px(50));
+        barSize.topMargin = px(8);
+        card.addView(bar, barSize);
+        addView(card, frame(left, y, w, detailsHeight));
         for (int i = 0; i < covers.size(); i++) {
             FrameLayout cover = covers.get(i);
             if (!simple && i > 0) cover.setNextFocusLeftId(covers.get(i - 1).getId());
@@ -387,26 +739,37 @@ final class LibraryScreen extends FrameLayout {
             if (simple && i + 1 < covers.size()) cover.setNextFocusDownId(covers.get(i + 1).getId());
             else cover.setNextFocusDownId(play.getId());
         }
+        play.setNextFocusDownId(activeNav == null ? play.getId() : activeNav.getId());
     }
 
-    private void addFooter(float height) {
-        if (narrow) return;
+    private Button pageButton(String text, int direction) {
+        Button button = SpaceTheme.button(getContext(), text, false, () -> turnPage(direction));
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        button.setContentDescription(direction < 0 ? t("Page précédente") : t("Page suivante"));
+        controls.add(button);
+        return button;
+    }
+
+    private void addFooter() {
+        if (phone) return;
         try {
             String version = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0).versionName;
-            TextView build = label("V" + version, 13, TEXT, false);
-            build.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-            place(this, build, width - 165, height - 38, 130, 30, true);
+            TextView build = SpaceTheme.label(getContext(), "V" + version, 11, SpaceTheme.SECONDARY, false, Gravity.END);
+            place(this, build, widthDp - margin() - 90, hintsY() + 2, 90, 22);
         } catch (PackageManager.NameNotFoundException ignored) {}
+        String hint = t("Naviguer") + "   ·   " + t("Valider");
+        TextView help = SpaceTheme.label(getContext(), hint, 11, SpaceTheme.SECONDARY, false);
+        place(this, help, margin(), hintsY() + 2, widthDp - margin() * 2 - 100, 22);
     }
 
     private void updateSystemStatus() {
-        removeCallbacks(tick);
+        handler.removeCallbacks(tick);
         if (system == null || !isAttachedToWindow()) return;
-        String clock = DateFormat.getTimeFormat(getContext()).format(new Date());
+        String clock = android.text.format.DateFormat.getTimeFormat(getContext()).format(new java.util.Date());
         String summary = clock + systemStatus.get();
-        if (!content.plan.isEmpty()) summary += "   │   " + content.plan;
+        if (!content.plan.isEmpty()) summary += "  │  " + content.plan;
         system.setText(summary);
-        postDelayed(tick, 30_000);
+        handler.postDelayed(tick, 30_000);
     }
 
     private void turnPage(int direction) {
@@ -421,12 +784,13 @@ final class LibraryScreen extends FrameLayout {
         int key = event.getKeyCode();
         boolean firstCover = !covers.isEmpty() && covers.get(0).hasFocus();
         boolean lastCover = !covers.isEmpty() && covers.get(covers.size() - 1).hasFocus();
-        if (!busy && event.getAction() == KeyEvent.ACTION_DOWN) {
+        if (!busy && event.getAction() == KeyEvent.ACTION_DOWN && !covers.isEmpty()) {
             if (key == (simple ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_LEFT) && firstCover && first > 0) {
                 turnPage(-1);
                 return true;
             }
-            if (key == (simple ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_RIGHT) && lastCover && first + covers.size() < content.games.size()) {
+            if (key == (simple ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_RIGHT) && lastCover &&
+                first + covers.size() < content.games.size()) {
                 turnPage(1);
                 return true;
             }
@@ -442,151 +806,73 @@ final class LibraryScreen extends FrameLayout {
     }
 
     private void refreshSelection(boolean immediate) {
-        if (covers.isEmpty()) {
-            play.setVisibility(GONE);
+        if (play == null || covers.isEmpty()) {
+            if (play != null) play.setVisibility(GONE);
             return;
         }
+        if (selected >= content.games.size()) selected = 0;
+        if (selected < first) first = selected / PAGE_SIZE * PAGE_SIZE;
         Content.Game game = content.games.get(selected);
         title.setText(game.title());
         offer.setText(game.offer());
-        offer.setTextColor(game.access().equals("included") ? GREEN : VIOLET);
+        offer.setTextColor(game.access().equals("included") ? SpaceTheme.GREEN : SpaceTheme.VIOLET);
+        offer.setBackground(SpaceTheme.shape(game.access().equals("included") ? 0x336ef0c8 : 0x33a98cff,
+            px(11), px(1), game.access().equals("included") ? SpaceTheme.GREEN : SpaceTheme.VIOLET));
         offer.setVisibility(game.offer().isEmpty() ? GONE : VISIBLE);
-        metadata.setPadding(game.offer().isEmpty() ? 0 : px(14), 0, 0, 0);
         metadata.setText(game.metadata());
         play.setText((game.access().equals("locked") ? "" : "▶   ") + t("JOUER"));
-        if (game.access().equals("locked")) play.setContentDescription(t("Nécessite Luna Premium"));
-        else play.setContentDescription(t("Jouer"));
+        play.setContentDescription(game.access().equals("locked") ? t("Nécessite Luna Premium") : t("Jouer"));
         for (int i = 0; i < covers.size(); i++) updateCover(covers.get(i), first + i == selected);
         int selection = selected;
-        FrameLayout current = covers.get(selected - first);
-        if (simple) listScroll.post(() -> {
+        FrameLayout current = covers.get(Math.max(0, selected - first));
+        if (simple && listScroll != null) listScroll.post(() -> {
             if (selection == selected && current.isAttachedToWindow())
-                current.requestRectangleOnScreen(new android.graphics.Rect(0, 0, current.getWidth(), current.getHeight()), immediate);
+                current.requestRectangleOnScreen(new android.graphics.Rect(0, 0, current.getWidth(),
+                    current.getHeight()), immediate);
         });
-        else strip.post(() -> {
+        else if (strip != null) strip.post(() -> {
             if (selection != selected || !current.isAttachedToWindow()) return;
-            int target = Math.max(0, current.getLeft() - px(narrow ? 24 : 104));
+            int target = Math.max(0, current.getLeft() - px(margin() + 16));
             if (immediate) strip.scrollTo(target, 0);
             else strip.smoothScrollTo(target, 0);
         });
         play.setNextFocusUpId(current.getId());
         if (activeNav != null) activeNav.setNextFocusDownId(current.getId());
-        if (immediate && tv && !busy) focusSelected();
-        removeCallbacks(delayedBackdrop);
-        postDelayed(delayedBackdrop, immediate ? 0 : 130);
+        if (immediate && tv && !busy) current.requestFocus();
+        handler.removeCallbacks(backdropLoader);
+        handler.postDelayed(backdropLoader, immediate ? 0 : 130);
     }
 
     private void loadBackdrop() {
-        if (!content.games.isEmpty())
+        if (backdrop != null && !content.games.isEmpty())
             Artwork.showBackdrop(backdrop, content.games.get(selected).backdrop());
     }
 
-    private void focusSelected() {
-        if (covers.isEmpty()) {
-            if (activeNav != null) activeNav.requestFocus();
-        } else {
-            covers.get(selected - first).requestFocus();
-        }
-    }
-
     private void updateCover(FrameLayout cover, boolean selected) {
-        cover.setBackground(TvUi.shape(0xff2a2240, px(17), 0, 0));
-        cover.setForeground(TvUi.shape(Color.TRANSPARENT, px(17), px(selected ? 3 : 1),
-            selected ? VIOLET : 0x8dd8cce8));
-        cover.setScaleX(selected && !simple ? 1.055f : 1);
-        cover.setScaleY(selected && !simple ? 1.055f : 1);
+        cover.setBackground(SpaceTheme.shape(SpaceTheme.CARD, px(16), 0, 0));
+        cover.setForeground(SpaceTheme.shape(Color.TRANSPARENT, px(16), px(selected ? 2.5f : 1),
+            selected ? SpaceTheme.CYAN : SpaceTheme.RING));
+        cover.setScaleX(selected && !simple ? 1.045f : 1);
+        cover.setScaleY(selected && !simple ? 1.045f : 1);
         cover.setTranslationZ(px(selected ? 8 : 2));
     }
 
-    private void navigation(String icon, String text, boolean selected, float x, float y, float w,
-                            Runnable action, String avatar) {
-        FrameLayout box = new FrameLayout(getContext());
-        box.setFocusable(true);
-        box.setClickable(true);
-        box.setId(View.generateViewId());
-        box.setContentDescription(text);
-        box.setOnClickListener(view -> action.run());
-        float diameter = narrow ? 42 : 47;
-        FrameLayout disc = new FrameLayout(getContext());
-        disc.setClipToOutline(true);
-        place(box, disc, (w - diameter) / 2, 0, diameter, diameter, false);
-        LineIcon glyph = new LineIcon(getContext(), icon, TEXT);
-        place(disc, glyph, diameter / 4, diameter / 4, diameter / 2, diameter / 2, false);
-        if (!avatar.isEmpty()) {
-            ImageView photo = new ImageView(getContext());
-            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            disc.addView(photo, new FrameLayout.LayoutParams(-1, -1));
-            Artwork.show(photo, avatar);
-        }
-        TextView caption = label(text, narrow ? 11 : 14, TEXT, true);
-        caption.setGravity(Gravity.CENTER);
-        place(box, caption, 0, diameter + 3, w, 21, false);
-        Runnable state = () -> {
-            boolean marked = selected || box.hasFocus();
-            disc.setBackground(TvUi.shape(SHELL, px(diameter / 2), px(marked ? 2 : 1),
-                marked ? VIOLET : 0x867d718e));
-            disc.setForeground(TvUi.shape(Color.TRANSPARENT, px(diameter / 2), px(marked ? 2 : 1),
-                marked ? VIOLET : 0x867d718e));
-            caption.setTextColor(marked ? VIOLET : TEXT);
-        };
-        box.setOnFocusChangeListener((view, focused) -> state.run());
-        state.run();
-        place(this, box, x, y, w, diameter + 25, true);
-        if (selected) activeNav = box;
-        controls.add(box);
+    private static final String[] SECTIONS = {"Top 10", "Reprendre", "Tous les jeux", "Luna Premium"};
+
+    private int px(float dpValue) { return Math.round(dpValue * getResources().getDisplayMetrics().density); }
+
+    private FrameLayout.LayoutParams frame(float xDp, float yDp, float wDp, float hDp) {
+        FrameLayout.LayoutParams frame = new FrameLayout.LayoutParams(px(wDp), px(hDp));
+        frame.leftMargin = insetLeft + px(xDp);
+        frame.topMargin = insetTop + px(yDp);
+        return frame;
     }
 
-    private Button pill(String title, boolean primary, Runnable action) {
-        Button button = new Button(getContext());
-        button.setText(title);
-        button.setAllCaps(false);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(primary ? 20 : 17));
-        button.setPadding(0, 0, 0, 0);
-        button.setMinWidth(0);
-        button.setMinHeight(0);
-        button.setMinimumWidth(0);
-        button.setMinimumHeight(0);
-        button.setTextColor(primary ? INK : TEXT);
-        button.setFocusable(true);
-        button.setStateListAnimator(null);
-        Runnable decorate = () -> button.setBackground(TvUi.shape(primary ? 0xfff0eaff : SHELL, px(26),
-            px(button.hasFocus() ? 3 : 0), VIOLET));
-        button.setOnFocusChangeListener((view, focused) -> decorate.run());
-        button.setOnClickListener(view -> action.run());
-        decorate.run();
-        controls.add(button);
-        return button;
-    }
-
-    private TextView label(String value, float size, int color, boolean bold) {
-        TextView view = new TextView(getContext());
-        view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
-        view.setTextColor(color);
-        view.setGravity(Gravity.CENTER_VERTICAL);
-        view.setSingleLine(true);
-        view.setEllipsize(TextUtils.TruncateAt.END);
-        view.setIncludeFontPadding(false);
-        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        return view;
-    }
-
-    private int px(float value) { return Math.round(value * scale); }
-
-    private void place(FrameLayout parent, View view, float x, float y, float w, float h, boolean root) {
-        FrameLayout.LayoutParams frame = new FrameLayout.LayoutParams(Math.max(0, px(w)), Math.max(0, px(h)), Gravity.TOP | Gravity.LEFT);
-        frame.leftMargin = Math.round((root ? offsetX : 0) + x * scale);
-        frame.topMargin = Math.round((root ? offsetY : 0) + y * scale);
+    private void place(FrameLayout parent, View view, float xDp, float yDp, float wDp, float hDp) {
+        FrameLayout.LayoutParams frame = new FrameLayout.LayoutParams(Math.max(0, px(wDp)), Math.max(0, px(hDp)),
+            Gravity.TOP | Gravity.LEFT);
+        frame.leftMargin = px(xDp) + (parent == this ? insetLeft : 0);
+        frame.topMargin = px(yDp) + (parent == this ? insetTop : 0);
         parent.addView(view, frame);
-    }
-
-    private static final class BitmapState {
-        final Drawable image;
-        final Object key;
-        BitmapState(ImageView view) {
-            image = view == null ? null : view.getDrawable();
-            key = view == null ? null : view.getTag();
-        }
     }
 }

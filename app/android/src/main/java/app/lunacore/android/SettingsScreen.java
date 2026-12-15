@@ -23,6 +23,8 @@ import java.util.function.Function;
 final class SettingsScreen extends FrameLayout {
     interface Actions {
         void apply(int choice, int value);
+        void theme(int index);
+        void font(int index);
         void checkUpdates();
         void signOut();
         void close();
@@ -33,6 +35,8 @@ final class SettingsScreen extends FrameLayout {
         String[] notes();
         String[] account();
         String[] about();
+        int theme();
+        int font();
         boolean signedIn();
     }
 
@@ -117,6 +121,10 @@ final class SettingsScreen extends FrameLayout {
             result.get(result.size() - 1).rows().add(new Entry(choice.title(), choice.values()[choice.selected()],
                 binary ? 1 : 0, index, choice.selected() == 1, null));
         }
+        ArrayList<Entry> look = new ArrayList<>();
+        look.add(new Entry(t("Palette"), SpaceTheme.themeName(), 4, SpaceTheme.theme(), false, null));
+        look.add(new Entry(t("Police"), SpaceTheme.fontName(), 5, SpaceTheme.font(), false, null));
+        result.add(new Category(t("Apparence"), "display", look));
         if (source.signedIn()) {
             ArrayList<Entry> rows = new ArrayList<>();
             String[] account = source.account();
@@ -165,6 +173,16 @@ final class SettingsScreen extends FrameLayout {
         }
         if (entry.kind() == 1) {
             actions.apply(entry.choice(), entry.on() ? 0 : 1);
+            render();
+            return;
+        }
+        if (entry.kind() == 4) {
+            actions.theme((entry.choice() + 1) % SpaceTheme.THEMES.length);
+            render();
+            return;
+        }
+        if (entry.kind() == 5) {
+            actions.font((entry.choice() + 1) % SpaceTheme.FONTS.length);
             render();
             return;
         }
@@ -536,7 +554,7 @@ final class SettingsScreen extends FrameLayout {
                     View knob = new View(getContext());
                     knob.setBackground(SpaceTheme.shape(SpaceTheme.TEXT, px(10), 0, 0));
                     place(line, knob, paneWidth - 66 + (entry.on() ? 24 : 3), 12, 20, 20);
-                } else if (entry.kind() == 0) {
+                } else if (entry.kind() == 0 || entry.kind() == 4 || entry.kind() == 5) {
                     TextView currentValue = SpaceTheme.label(getContext(), entry.value() + "   ›", 12,
                         SpaceTheme.SECONDARY, false, Gravity.END);
                     place(line, currentValue, paneWidth * .45f, 0, paneWidth * .55f - 14, 46);

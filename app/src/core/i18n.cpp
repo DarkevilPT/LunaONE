@@ -3176,6 +3176,15 @@ const Translation kTranslations[] = {
     {"Luna Premium",
      {"Luna Premium", "Luna Premium", "Luna Premium", "Luna Premium", "Luna Premium", "Luna Premium",
       "Luna Premium", "Luna Premium", "Luna Premium", "Luna Premium"}},
+    {"Apparence",
+     {"Appearance", "Darstellung", "Apariencia", "Aspetto", "Aparência", "Оформление", "外观", "Wygląd",
+      "Weergave", "Utseende"}},
+    {"Palette",
+     {"Palette", "Palette", "Paleta", "Tavolozza", "Paleta", "Палитра", "调色板", "Paleta", "Palet",
+      "Palett"}},
+    {"Police",
+     {"Font", "Schrift", "Tipografía", "Carattere", "Tipo de letra", "Шрифт", "字体", "Czcionka",
+      "Lettertype", "Typsnitt"}},
 };
 
 int LanguageColumn(const std::string& code)

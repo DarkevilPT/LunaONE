@@ -48,6 +48,8 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor();
+    // Playback gets its own thread so a game that is closing never blocks the library.
+    private static final ExecutorService PLAYER = Executors.newCachedThreadPool();
     private static final int ALL_GAMES = 2;
 
     static { System.loadLibrary("lunaone_android"); }
@@ -164,6 +166,12 @@ public final class MainActivity extends Activity {
         public void onStatus(String message) {
             runOnUiThread(() -> {
                 if (active != this || cancelled || destroyed) return;
+                if (login && catalogLoading(message)) {
+                    // The Amazon sign-in is confirmed: the catalogue loads inside
+                    // the dashboard, with its progress at the top.
+                    closeLogin();
+                    MainActivity.this.notify(message, true);
+                }
                 setStatus(message);
             });
         }
@@ -192,6 +200,12 @@ public final class MainActivity extends Activity {
                 setStatus("Confirme ce code sur Amazon, puis reviens dans LunaONE.");
             });
         }
+    }
+
+    private static boolean catalogLoading(String message) {
+        String text = message == null ? "" : message.toLowerCase(java.util.Locale.ROOT);
+        return text.contains("catalog") || text.contains("katalog") || text.contains("каталог") ||
+            text.contains("目录");
     }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -240,6 +254,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         current = this;
+        SpaceTheme.load(this);
         tv = TvUi.enabled(this);
         if (tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         host = new FrameLayout(this);
@@ -500,6 +515,8 @@ public final class MainActivity extends Activity {
                 return new String[]{"LunaONE  V" + version, t("Crédit") + "  KazaR-RooT",
                     t("Projet non affilié à Amazon ni à Amazon Luna.")};
             }
+            @Override public int theme() { return SpaceTheme.theme(); }
+            @Override public int font() { return SpaceTheme.font(); }
             @Override public boolean signedIn() { return savedDevice; }
         }, new SettingsScreen.Actions() {
             @Override public void apply(int choice, int value) {
@@ -510,6 +527,12 @@ public final class MainActivity extends Activity {
                     setStatus(failure.getMessage());
                 }
                 controllerOptions = -1;
+            }
+            @Override public void theme(int index) {
+                SpaceTheme.setTheme(MainActivity.this, index);
+            }
+            @Override public void font(int index) {
+                SpaceTheme.setFont(MainActivity.this, index);
             }
             @Override public void checkUpdates() { checkForUpdates(); }
             @Override public void signOut() {
@@ -898,7 +921,7 @@ public final class MainActivity extends Activity {
                 if (active != job || job.cancelled || surfaceStarted) return;
                 surfaceStarted = true;
                 Surface surface = holder.getSurface();
-                ENGINE.execute(() -> {
+                PLAYER.execute(() -> {
                     String error = "";
                     try {
                         if (!job.cancelled) nativePlay(index, surface, job, Build.VERSION.SDK_INT >= 29);
@@ -950,8 +973,9 @@ public final class MainActivity extends Activity {
         Job job = active;
         if (job == null || job.screen != Screen.PLAYER || job.cancelled) return;
         job.cancelled = true;
-        setStatus("Fermeture de la partie…");
-        if (!surfaceStarted) finishPlayer(job, "");
+        // The dashboard comes back at once; the native session sees the flag and
+        // releases the surface on its own thread.
+        finishPlayer(job, "");
     }
 
     private void finishPlayer(Job job, String error) {

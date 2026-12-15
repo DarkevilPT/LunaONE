@@ -26,26 +26,93 @@ import java.util.Random;
  * proportions.
  */
 final class SpaceTheme {
-    static final int SPACE = 0xff060a18;
-    static final int SPACE_LOW = 0xff04070f;
-    static final int INK = 0xff04101f;
-    static final int TEXT = 0xfff2f6ff;
-    static final int SECONDARY = 0xff9db0d8;
-    static final int CYAN = 0xff6fe3ff;
-    static final int CYAN_FAINT = 0x3d6fe3ff;
-    static final int VIOLET = 0xffa98cff;
-    static final int GREEN = 0xff6ef0c8;
-    static final int AMBER = 0xffffc98a;
-    static final int GLASS = 0xe0141c38;
-    static final int GLASS_HIGH = 0xf2101830;
-    static final int CARD = 0xff1a2244;
-    static final int RING = 0x59a9c8ff;
-    static final int SCRIM = 0x99030610;
+    static int SPACE = 0xff05030f;
+    static int SPACE_LOW = 0xff030208;
+    static int INK = 0xff05010f;
+    static int TEXT = 0xfff7f3ff;
+    static int SECONDARY = 0xff9aa2c8;
+    static int CYAN = 0xff3ff5ff;
+    static int CYAN_FAINT = 0x553ff5ff;
+    static int VIOLET = 0xffff4fd8;
+    static int GREEN = 0xffb6ff3d;
+    static int AMBER = 0xffffc36b;
+    static int GLASS = 0xe6110a24;
+    static int GLASS_HIGH = 0xf2150b2e;
+    static int CARD = 0xff1b0f3a;
+    static int RING = 0x66ff4fd8;
+    static int SCRIM = 0xb303020b;
+
+    static final String[] THEMES = {"Néon", "Aurore", "Solaire", "Glace"};
+    static final String[] FONTS = {"Sans Black", "Condensé", "Mono", "Serif"};
+    private static final String[] FONT_FAMILIES = {"sans-serif-black", "sans-serif-condensed", "monospace", "serif"};
+
+    private static final int[][] PALETTES = {
+        // space, low, ink, text, secondary, accent, accent faint, second accent, green, amber,
+        // glass, glass high, card, ring, scrim
+        {0xff05030f, 0xff030208, 0xff05010f, 0xfff7f3ff, 0xff9aa2c8, 0xff3ff5ff, 0x553ff5ff, 0xffff4fd8,
+         0xffb6ff3d, 0xffffc36b, 0xe6110a24, 0xf2150b2e, 0xff1b0f3a, 0x66ff4fd8, 0xb303020b},
+        {0xff03100e, 0xff020807, 0xff01100c, 0xffeafff4, 0xff8fbfae, 0xff5dffb0, 0x555dffb0, 0xff8f7bff,
+         0xffd4ff6b, 0xffffd27a, 0xe60a201a, 0xf20c2a22, 0xff12352b, 0x665dffb0, 0xb3020d0a},
+        {0xff120704, 0xff0a0402, 0xff160603, 0xfffff3ea, 0xffc8a293, 0xffffb03a, 0x55ffb03a, 0xffff5f6d,
+         0xffb9ff6b, 0xffffd9a0, 0xe6220f0a, 0xf22c130b, 0xff3a1a10, 0x66ffb03a, 0xb30d0402},
+        {0xff040a14, 0xff02060d, 0xff030b18, 0xfff2fbff, 0xff9db8d0, 0xff8fe8ff, 0x558fe8ff, 0xffb9c6ff,
+         0xff7dffcf, 0xffffd9a0, 0xe60a1626, 0xf20c1c30, 0xff152a44, 0x668fe8ff, 0xb3020812},
+    };
+
+    private static int theme;
+    private static int font;
 
     private static final float PHONE_DP = 600f;
     private static final float LARGE_DP = 960f;
 
     private SpaceTheme() {}
+
+    static void load(Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("lunaone_ui", 0);
+        theme = Math.max(0, Math.min(prefs.getInt("theme", 0), THEMES.length - 1));
+        font = Math.max(0, Math.min(prefs.getInt("font", 0), FONTS.length - 1));
+        apply();
+    }
+
+    static void setTheme(Context context, int index) {
+        theme = Math.max(0, Math.min(index, THEMES.length - 1));
+        context.getSharedPreferences("lunaone_ui", 0).edit().putInt("theme", theme).apply();
+        apply();
+    }
+
+    static void setFont(Context context, int index) {
+        font = Math.max(0, Math.min(index, FONTS.length - 1));
+        context.getSharedPreferences("lunaone_ui", 0).edit().putInt("font", font).apply();
+        apply();
+    }
+
+    static int theme() { return theme; }
+    static int font() { return font; }
+    static String themeName() { return THEMES[theme]; }
+    static String fontName() { return FONTS[font]; }
+
+    static void apply() {
+        int[] p = PALETTES[theme];
+        SPACE = p[0];
+        SPACE_LOW = p[1];
+        INK = p[2];
+        TEXT = p[3];
+        SECONDARY = p[4];
+        CYAN = p[5];
+        CYAN_FAINT = p[6];
+        VIOLET = p[7];
+        GREEN = p[8];
+        AMBER = p[9];
+        GLASS = p[10];
+        GLASS_HIGH = p[11];
+        CARD = p[12];
+        RING = p[13];
+        SCRIM = p[14];
+    }
+
+    static Typeface typeface(Context context, boolean bold) {
+        return Typeface.create(FONT_FAMILIES[font], bold ? Typeface.BOLD : Typeface.NORMAL);
+    }
 
     // Screen classes, chosen from the window's shortest side in dp.
     static boolean phone(Context context) {
@@ -64,6 +131,14 @@ final class SpaceTheme {
         return TvUi.shape(color, radius, stroke, strokeColor);
     }
 
+    static GradientDrawable gradient(int from, int to, int radius, int stroke, int strokeColor) {
+        GradientDrawable background = new GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT, new int[]{from, to});
+        background.setCornerRadius(radius);
+        if (stroke > 0) background.setStroke(stroke, strokeColor);
+        return background;
+    }
+
     static TextView label(Context context, String value, float sizeSp, int color, boolean bold) {
         TextView view = new TextView(context);
         view.setText(value);
@@ -72,7 +147,7 @@ final class SpaceTheme {
         view.setIncludeFontPadding(false);
         view.setSingleLine(true);
         view.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTypeface(typeface(context, bold));
         return view;
     }
 
@@ -90,7 +165,7 @@ final class SpaceTheme {
         Button view = new Button(context);
         view.setText(text);
         view.setAllCaps(false);
-        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTypeface(typeface(context, true));
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         view.setTextColor(primary ? INK : TEXT);
         view.setStateListAnimator(null);
@@ -104,10 +179,14 @@ final class SpaceTheme {
         look.addState(new int[]{-android.R.attr.state_enabled},
             shape(primary ? 0x334c6570 : 0x33ffffff, radius, dp(context, 1), RING));
         look.addState(new int[]{android.R.attr.state_focused},
-            shape(primary ? 0xff7ee8ff : CYAN_FAINT, radius, dp(context, 2), CYAN));
+            primary ? gradient(0xff9efbff, 0xffffa8ef, radius, dp(context, 2), TEXT)
+                    : shape(CYAN_FAINT, radius, dp(context, 2), CYAN));
         look.addState(new int[]{android.R.attr.state_pressed},
-            shape(primary ? 0xff7ee8ff : CYAN_FAINT, radius, dp(context, 2), CYAN));
-        look.addState(new int[]{}, shape(primary ? CYAN : GLASS, radius, primary ? 0 : dp(context, 1), RING));
+            primary ? gradient(0xff9efbff, 0xffffa8ef, radius, dp(context, 2), TEXT)
+                    : shape(CYAN_FAINT, radius, dp(context, 2), CYAN));
+        look.addState(new int[]{},
+            primary ? gradient(CYAN, VIOLET, radius, 0, 0)
+                    : shape(GLASS, radius, dp(context, 1), RING));
         view.setBackground(look);
         view.setFocusable(true);
         view.setOnClickListener(clicked -> action.run());

@@ -347,7 +347,9 @@ DeviceRegistration AmazonAuth::SignInWithCode(
         "{s:{s:s,s:s},s:s}", "code_pair", "public_code", public_code.c_str(),
         "private_code", private_code.c_str(), "use_global_authentication", "true"), true);
     const std::string payload = serialize(body.get());
-    int delay = interval;
+    // Poll quickly so a confirmation reaches the app within a few seconds.
+    const int poll_delay = std::min(interval, 4);
+    int delay = poll_delay;
     while (Clock::now() < expires)
     {
         const auto next_poll = std::min(expires, Clock::now() + std::chrono::seconds(delay));
@@ -391,7 +393,7 @@ DeviceRegistration AmazonAuth::SignInWithCode(
         check_cancelled();
         if (outcome == DeviceCodePollResult::Pending)
         {
-            delay = interval;
+            delay = poll_delay;
             continue;
         }
         if (outcome == DeviceCodePollResult::Retry)

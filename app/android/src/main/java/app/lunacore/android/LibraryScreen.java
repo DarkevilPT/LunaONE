@@ -75,7 +75,7 @@ final class LibraryScreen extends FrameLayout {
     private final Runnable hide = this::hideBanner;
     private final Runnable backdropLoader = this::loadBackdrop;
 
-    private int selected, first, columns, rows, pageSize = 1;
+    private int selected, columns, rows;
     private long touchAt;
     private int insetLeft, insetTop, insetRight, insetBottom;
     private int systemLeft, systemTop, systemRight, systemBottom;
@@ -86,7 +86,7 @@ final class LibraryScreen extends FrameLayout {
     private String message = "", banner = "";
     private boolean bannerBusy;
     private ImageView backdrop;
-    private TextView title, offer, metadata, status, system, pageLabel;
+    private TextView title, offer, metadata, status, system;
     private Button play, cancel;
     private FrameLayout activeNav;
     private LinearLayout bannerBox;
@@ -276,26 +276,8 @@ final class LibraryScreen extends FrameLayout {
         cardH = simple ? 44 : cardW * (landscapeTiles ? 9f / 16f : 4f / 3f);
         showTitles = !simple;
         cellH = cardH + (showTitles ? 28 : 0);
-        rows = Math.max(1, (int) ((gridH + gap) / (cellH + gap)));
-        if (!simple && rows < 2) {
-            // A short phone fits another row when the cards drop their captions.
-            float bare = cardH;
-            int more = Math.max(1, (int) ((gridH + gap) / (bare + gap)));
-            if (more > rows) {
-                showTitles = false;
-                cellH = bare;
-                rows = more;
-            }
-        }
-        pageSize = Math.max(1, columns * rows);
-        first = selected / pageSize * pageSize;
+        rows = Math.max(1, (content.games.size() + columns - 1) / columns);
         gridUsed = rows * cellH + (rows - 1) * gap;
-        if (shortScreen) gridH = Math.min(gridH, gridUsed);
-        if (!shortScreen) {
-            float used = rows * cellH + (rows - 1) * gap;
-            gridY += Math.max(0, (gridH - used) / 2);
-            gridH -= Math.max(0, (gridH - used) / 2);
-        }
     }
 
     private void addBackdrop() {
@@ -323,6 +305,9 @@ final class LibraryScreen extends FrameLayout {
         View glass = new View(getContext());
         glass.setBackgroundColor(0xe6080e20);
         place(this, glass, 0, 0, widthDp, headerHeight());
+        View neon = new View(getContext());
+        neon.setBackground(SpaceTheme.gradient(SpaceTheme.CYAN, SpaceTheme.VIOLET, 0, 0, 0));
+        place(this, neon, 0, headerHeight() - 2, widthDp, 2);
 
         logoSize = phone ? 32 : shortScreen ? 28 : large ? 44 : 36;
         float logoX = margin(), logoY = (headerHeight() - logoSize) / 2;
@@ -634,7 +619,7 @@ final class LibraryScreen extends FrameLayout {
         float left = margin();
         float y = contentTop();
         View accent = new View(getContext());
-        accent.setBackground(SpaceTheme.shape(SpaceTheme.CYAN, px(2), 0, 0));
+        accent.setBackground(SpaceTheme.gradient(SpaceTheme.CYAN, SpaceTheme.VIOLET, px(2), 0, 0));
         place(this, accent, left, y + 6, 4, 20);
         String heading = query.isEmpty() ? t(SECTIONS[section]) : t("Rechercher");
         TextView titleView = SpaceTheme.label(getContext(), heading, phone ? 19 : 21, SpaceTheme.TEXT, true);
@@ -655,13 +640,22 @@ final class LibraryScreen extends FrameLayout {
 
     private void addGrid() {
         if (content.games.isEmpty()) return;
-        int count = Math.min(pageSize, content.games.size() - first);
-        for (int i = 0; i < count; i++) {
-            int index = first + i;
-            int column = i % columns, row = i / columns;
-            float x = gridX + column * (cardW + gap);
-            float y = gridY + row * (cellH + gap);
-            Content.Game game = content.games.get(index);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(getContext());
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipChildren(false);
+        scroll.setFocusable(false);
+        FrameLayout gridContent = new FrameLayout(getContext());
+        gridContent.setClipChildren(false);
+        scroll.addView(gridContent, new android.widget.ScrollView.LayoutParams(px(gridW), px(gridUsed)));
+        place(this, scroll, gridX, gridY, gridW, gridH);
+
+        for (int index = 0; index < this.content.games.size(); index++) {
+            final int item = index;
+            int column = index % columns, row = index / columns;
+            float x = column * (cardW + gap);
+            float y = row * (cellH + gap);
+            Content.Game game = this.content.games.get(index);
             FrameLayout cell = new FrameLayout(getContext());
             cell.setId(View.generateViewId());
             cell.setFocusable(true);
@@ -705,22 +699,17 @@ final class LibraryScreen extends FrameLayout {
                 return false;
             });
             cell.setOnFocusChangeListener((view, focused) -> {
-                updateCover(cell, focused || index == selected);
-                if (focused && android.os.SystemClock.uptimeMillis() - touchAt > 600) select(index, true);
+                updateCover(cell, focused || item == selected);
+                if (focused && android.os.SystemClock.uptimeMillis() - touchAt > 600) select(item, true);
             });
             cell.setOnClickListener(view -> {
                 if (busy) return;
-                if (tv || index == selected) actions.play(index);
-                else select(index, false);
+                if (tv || item == selected) actions.play(item);
+                else select(item, false);
             });
-            addView(cell, frame(x, y, cardW, cellH));
+            place(gridContent, cell, x, y, cardW, cellH);
             covers.add(cell);
             controls.add(cell);
-        }
-        if (covers.isEmpty()) {
-            TextView empty = SpaceTheme.label(getContext(), t("Aucun jeu dans cette rubrique."), 16,
-                SpaceTheme.SECONDARY, false);
-            place(this, empty, gridX + 8, gridY + 20, gridW, 40);
         }
     }
 
@@ -760,20 +749,6 @@ final class LibraryScreen extends FrameLayout {
 
         LinearLayout bar = new LinearLayout(getContext());
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        int count = content.games.size();
-        if (count > pageSize) {
-            int pages = (count + pageSize - 1) / pageSize;
-            int page = first / pageSize;
-            Button before = pageButton("‹", -1);
-            before.setVisibility(page > 0 ? VISIBLE : INVISIBLE);
-            bar.addView(before, new LinearLayout.LayoutParams(px(30), px(32)));
-            pageLabel = SpaceTheme.label(getContext(), (page + 1) + " / " + pages, 10,
-                SpaceTheme.SECONDARY, true, Gravity.CENTER);
-            bar.addView(pageLabel, new LinearLayout.LayoutParams(px(46), px(32)));
-            Button after = pageButton("›", 1);
-            after.setVisibility(page + 1 < pages ? VISIBLE : INVISIBLE);
-            bar.addView(after, new LinearLayout.LayoutParams(px(30), px(32)));
-        }
         View fill = new View(getContext());
         bar.addView(fill, new LinearLayout.LayoutParams(0, 1, 1));
         play = SpaceTheme.button(getContext(), "▶   " + t("JOUER"), true, () -> actions.play(selected));
@@ -792,15 +767,6 @@ final class LibraryScreen extends FrameLayout {
         barSize.topMargin = px(shortScreen ? 12 : 6);
         card.addView(bar, barSize);
         addView(card, frame(x, y, w, h));
-    }
-
-    private Button pageButton(String text, int direction) {
-        Button button = SpaceTheme.button(getContext(), text, false, () -> turnPage(direction));
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        button.setPadding(0, 0, 0, 0);
-        button.setContentDescription(direction < 0 ? t("Page précédente") : t("Page suivante"));
-        controls.add(button);
-        return button;
     }
 
     private void addFooter() {
@@ -823,56 +789,16 @@ final class LibraryScreen extends FrameLayout {
         handler.postDelayed(tick, 30_000);
     }
 
-    private void turnPage(int direction) {
-        int page = first / pageSize;
-        int target = (page + direction) * pageSize;
-        if (target < 0 || target >= content.games.size() || busy) return;
-        first = target;
-        selected = target;
-        actions.selection(selected);
-        render();
-    }
-
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        int key = event.getKeyCode();
-        if (!busy && event.getAction() == KeyEvent.ACTION_DOWN && !covers.isEmpty()) {
-            int focused = -1;
-            for (int i = 0; i < covers.size(); i++) if (covers.get(i).hasFocus()) focused = i;
-            if (focused >= 0) {
-                boolean lastColumn = (focused + 1) % columns == 0 || focused == covers.size() - 1;
-                boolean bottomRow = focused / columns == rows - 1 || focused == covers.size() - 1;
-                if ((key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_DPAD_DOWN) && lastColumn &&
-                    bottomRow && first + pageSize < content.games.size()) {
-                    turnPage(1);
-                    return true;
-                }
-                if ((key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_UP) && focused == 0 &&
-                    first > 0) {
-                    turnPage(-1);
-                    return true;
-                }
-            }
-        }
-        return super.dispatchKeyEvent(event);
-    }
-
     private void select(int index, boolean immediate) {
         if (index < 0 || index >= content.games.size()) return;
-        boolean pageChange = index < first || index >= first + pageSize;
         selected = index;
         actions.selection(index);
-        if (pageChange) {
-            first = index / pageSize * pageSize;
-            render();
-        } else {
-            refreshSelection(immediate);
-        }
+        refreshSelection(immediate);
     }
 
     private void refreshSelection(boolean immediate) {
         if (content.games.isEmpty()) return;
         if (selected >= content.games.size()) selected = 0;
-        if (first > selected) first = selected / pageSize * pageSize;
         Content.Game game = content.games.get(selected);
         if (title != null) title.setText(game.title());
         if (offer != null) {
@@ -887,14 +813,15 @@ final class LibraryScreen extends FrameLayout {
             play.setText((game.access().equals("locked") ? "" : "▶   ") + t("JOUER"));
             play.setContentDescription(game.access().equals("locked") ? t("Nécessite Luna Premium") : t("Jouer"));
         }
-        for (int i = 0; i < covers.size(); i++) updateCover(covers.get(i), first + i == selected);
-        if (pageLabel != null) {
-            int pages = Math.max(1, (content.games.size() + pageSize - 1) / pageSize);
-            pageLabel.setText((first / pageSize + 1) + " / " + pages);
-        }
-        if (immediate && tv && !busy && !covers.isEmpty()) {
-            int index = selected - first;
-            if (index >= 0 && index < covers.size()) covers.get(index).requestFocus();
+        for (int i = 0; i < covers.size(); i++) updateCover(covers.get(i), i == selected);
+        if (immediate && tv && !busy && selected < covers.size()) covers.get(selected).requestFocus();
+        if (immediate && selected < covers.size()) {
+            FrameLayout current = covers.get(selected);
+            current.post(() -> {
+                if (current.isAttachedToWindow())
+                    current.requestRectangleOnScreen(new android.graphics.Rect(0, 0,
+                        current.getWidth(), current.getHeight()), true);
+            });
         }
         handler.removeCallbacks(backdropLoader);
         handler.postDelayed(backdropLoader, immediate ? 0 : 120);
@@ -906,8 +833,8 @@ final class LibraryScreen extends FrameLayout {
     }
 
     private void updateCover(FrameLayout cover, boolean selected) {
-        cover.setBackground(SpaceTheme.shape(Color.TRANSPARENT, px(14), px(selected ? 2.4f : 1),
-            selected ? SpaceTheme.CYAN : SpaceTheme.RING));
+        cover.setBackground(SpaceTheme.shape(selected ? 0x33ff4fd8 : Color.TRANSPARENT, px(14),
+            px(selected ? 2.6f : 1), selected ? SpaceTheme.CYAN : SpaceTheme.RING));
         cover.setScaleX(selected && !simple ? 1.02f : 1);
         cover.setScaleY(selected && !simple ? 1.02f : 1);
         cover.setTranslationZ(px(selected ? 6 : 0));

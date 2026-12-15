@@ -47,9 +47,10 @@ final class SettingsScreen extends FrameLayout {
     private final Runnable rebuild = this::render;
     private int category, column, row, value, editing = -1, first;
     private int motion = 3;
-    private boolean phone, large, touched;
+    private boolean phone, large, shortScreen, touched;
     private float widthDp, heightDp, touchX, touchY;
     private int insetLeft, insetTop, insetRight, insetBottom;
+    private int systemLeft, systemTop, systemRight, systemBottom;
 
     SettingsScreen(Activity activity, boolean tv, Function<String, String> translate, Source source, Actions actions) {
         super(activity);
@@ -62,10 +63,10 @@ final class SettingsScreen extends FrameLayout {
         setBackgroundColor(0xf2080e20);
         setClickable(true);
         setOnApplyWindowInsetsListener((view, insets) -> {
-            insetLeft = insets.getSystemWindowInsetLeft();
-            insetTop = insets.getSystemWindowInsetTop();
-            insetRight = insets.getSystemWindowInsetRight();
-            insetBottom = insets.getSystemWindowInsetBottom();
+            systemLeft = insets.getSystemWindowInsetLeft();
+            systemTop = insets.getSystemWindowInsetTop();
+            systemRight = insets.getSystemWindowInsetRight();
+            systemBottom = insets.getSystemWindowInsetBottom();
             removeCallbacks(rebuild);
             post(rebuild);
             return insets;
@@ -256,6 +257,23 @@ final class SettingsScreen extends FrameLayout {
     // A swipe over the list of values moves it on a phone, where there is no
     // remote and the whole list does not fit.
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (editing < 0 && shortScreen) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                touchX = event.getX();
+                touchY = event.getY();
+            } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                float dy = touchY - event.getY();
+                float dx = Math.abs(touchX - event.getX());
+                if (Math.abs(dy) > px(30) && dx < px(60)) {
+                    column = 1;
+                    ArrayList<Category> all = categories();
+                    int count = all.get(Math.max(0, Math.min(category, all.size() - 1))).rows().size();
+                    first = Math.max(0, Math.min(count - 1, first + (dy > 0 ? 2 : -2)));
+                    render();
+                    return true;
+                }
+            }
+        }
         if (editing >= 0) {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 touchX = event.getX();
@@ -290,15 +308,43 @@ final class SettingsScreen extends FrameLayout {
         motion = 2;
     }
 
+    // The visible window: status bar, navigation bar and a cutout are left out
+    // of the content. Some devices report them only through this frame.
+    private void windowBounds() {
+        android.graphics.Rect visible = new android.graphics.Rect();
+        getWindowVisibleDisplayFrame(visible);
+        int[] origin = new int[2];
+        getLocationOnScreen(origin);
+        int left = Math.max(0, visible.left - origin[0]);
+        int top = Math.max(0, visible.top - origin[1]);
+        int right = Math.min(getWidth(), visible.right - origin[0]);
+        int bottom = Math.min(getHeight(), visible.bottom - origin[1]);
+        boolean constrained = right > left && bottom > top &&
+            (left > 0 || top > 0 || right < getWidth() || bottom < getHeight());
+        if (constrained) {
+            insetLeft = left;
+            insetTop = top;
+            insetRight = Math.max(0, getWidth() - right);
+            insetBottom = Math.max(0, getHeight() - bottom);
+        } else {
+            insetLeft = systemLeft;
+            insetTop = systemTop;
+            insetRight = systemRight;
+            insetBottom = systemBottom;
+        }
+    }
+
     private void render() {
+        windowBounds();
         float usableWidth = getWidth() - insetLeft - insetRight;
         float usableHeight = getHeight() - insetTop - insetBottom;
         if (usableWidth < 1 || usableHeight < 1) return;
         float density = getResources().getDisplayMetrics().density;
         widthDp = usableWidth / density;
         heightDp = usableHeight / density;
-        phone = widthDp < 600;
-        large = !phone && widthDp >= 960;
+        shortScreen = heightDp < 480;
+        phone = widthDp < 600 && !shortScreen;
+        large = !phone && !shortScreen && widthDp >= 960;
         boolean keys = tv || !touched;
 
         removeAllViews();
@@ -312,16 +358,17 @@ final class SettingsScreen extends FrameLayout {
         category = Math.max(0, Math.min(category, all.size() - 1));
         Category current = all.get(category);
 
-        float margin = phone ? 18 : large ? 40 : 28;
-        float header = phone ? 58 : large ? 76 : 66;
+        float margin = phone ? 18 : shortScreen ? 16 : large ? 40 : 28;
+        float header = phone ? 58 : shortScreen ? 46 : large ? 76 : 66;
         View headerGlass = new View(getContext());
         headerGlass.setBackgroundColor(0xe6080e20);
         place(this, headerGlass, 0, 0, widthDp, header);
 
-        TextView title = SpaceTheme.label(getContext(), t("Réglages"), phone ? 21 : 25, SpaceTheme.TEXT, true);
+        TextView title = SpaceTheme.label(getContext(), t("Réglages"), phone ? 21 : shortScreen ? 18 : 25,
+            SpaceTheme.TEXT, true);
         place(this, title, margin, (header - 36) / 2, widthDp * .5f, 36);
 
-        float closeWidth = phone ? 76 : 120, closeHeight = 40;
+        float closeWidth = phone ? 76 : shortScreen ? 86 : 120, closeHeight = shortScreen ? 34 : 40;
         boolean closeFocused = keys && column == -1;
         TextView close = SpaceTheme.label(getContext(), t("Fermer"), 13, SpaceTheme.TEXT, true, Gravity.CENTER);
         close.setBackground(SpaceTheme.shape(closeFocused ? SpaceTheme.CYAN_FAINT : SpaceTheme.GLASS,
@@ -330,8 +377,8 @@ final class SettingsScreen extends FrameLayout {
         close.setOnClickListener(view -> actions.close());
         place(this, close, widthDp - margin - closeWidth, (header - closeHeight) / 2, closeWidth, closeHeight);
 
-        float contentTop = header + (phone ? 12 : 10);
-        float hintsY = heightDp - 22;
+        float contentTop = header + (phone ? 12 : shortScreen ? 6 : 10);
+        float hintsY = heightDp - (shortScreen ? 14 : 22);
         float paneX, paneWidth, paneTop, paneHeight;
         if (phone) {
             // Category chips: icon and short name, active one lit.
@@ -373,7 +420,7 @@ final class SettingsScreen extends FrameLayout {
             paneTop += 34;
             paneHeight -= 34;
         } else {
-            float railWidth = large ? 280 : 240;
+            float railWidth = shortScreen ? 210 : large ? 280 : 240;
             for (int i = 0; i < all.size(); i++) {
                 boolean chosen = i == category, focused = chosen && keys && column == 0;
                 FrameLayout item = new FrameLayout(getContext());
@@ -387,8 +434,8 @@ final class SettingsScreen extends FrameLayout {
                 }
                 place(item, new LineIcon(getContext(), all.get(i).icon(), chosen ? SpaceTheme.CYAN : SpaceTheme.TEXT),
                     16, 13, 24, 24);
-                place(item, SpaceTheme.label(getContext(), all.get(i).title(), 15,
-                    chosen ? SpaceTheme.TEXT : SpaceTheme.SECONDARY, chosen), 48, 0, railWidth - 56, 50);
+                place(item, SpaceTheme.label(getContext(), all.get(i).title(), shortScreen ? 13 : 15,
+                    chosen ? SpaceTheme.TEXT : SpaceTheme.SECONDARY, chosen, Gravity.START), 48, 0, railWidth - 56, 50);
                 int index = i;
                 item.setOnClickListener(view -> {
                     touched = true;
@@ -399,12 +446,13 @@ final class SettingsScreen extends FrameLayout {
                     first = 0;
                     render();
                 });
-                place(this, item, margin, contentTop + i * 58, railWidth, 50);
+                place(this, item, margin, contentTop + i * (shortScreen ? 50 : 58), railWidth, 50);
             }
             View divider = new View(getContext());
             divider.setBackgroundColor(0x338fd6ff);
-            place(this, divider, margin + railWidth + 20, contentTop, 1.2f, hintsY - contentTop - 10);
-            paneX = margin + railWidth + 40;
+            place(this, divider, margin + railWidth + (shortScreen ? 14 : 20), contentTop, 1.2f,
+                hintsY - contentTop - 10);
+            paneX = margin + railWidth + (shortScreen ? 28 : 40);
             paneWidth = widthDp - paneX - margin;
             paneTop = contentTop;
             paneHeight = hintsY - paneTop - 6;
@@ -469,8 +517,8 @@ final class SettingsScreen extends FrameLayout {
                 shownUntil = i + 1;
                 Entry entry = rows.get(i);
                 if (entry.kind() == 3) {
-                    place(pane, SpaceTheme.label(getContext(), entry.title(), 11, SpaceTheme.SECONDARY, false),
-                        10, y, paneWidth - 20, 30);
+                    place(pane, SpaceTheme.label(getContext(), entry.title(), 11, SpaceTheme.SECONDARY, false,
+                        Gravity.START), 10, y, paneWidth - 20, 30);
                     y += 32;
                     continue;
                 }
@@ -478,8 +526,8 @@ final class SettingsScreen extends FrameLayout {
                 FrameLayout line = new FrameLayout(getContext());
                 line.setBackground(SpaceTheme.shape(focused ? SpaceTheme.CYAN_FAINT : 0x14ffffff, px(12),
                     focused ? px(2.4f) : 0, SpaceTheme.CYAN));
-                place(line, SpaceTheme.label(getContext(), entry.title(), 13,
-                    entry.kind() == 2 ? SpaceTheme.CYAN : SpaceTheme.TEXT, entry.kind() == 2),
+                place(line, SpaceTheme.label(getContext(), entry.title(), shortScreen ? 12 : 13,
+                    entry.kind() == 2 ? SpaceTheme.CYAN : SpaceTheme.TEXT, entry.kind() == 2, Gravity.START),
                     16, 0, paneWidth * .5f, 46);
                 if (entry.kind() == 1) {
                     View track = new View(getContext());
@@ -518,7 +566,7 @@ final class SettingsScreen extends FrameLayout {
                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }
         motion = 0;
-        if (!phone) {
+        if (!phone && !shortScreen) {
             String hint = tv
                 ? "OK / A  " + t("Valider") + "    ← / B  " + t("Retour") + "    L1 / R1  " + t("Rubriques")
                 : "↑ ↓ ← →  " + t("Naviguer") + "    ↵  " + t("Valider") + "    Esc  " + t("Retour");

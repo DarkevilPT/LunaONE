@@ -404,6 +404,7 @@ public final class MainActivity extends Activity {
             }
         });
         host.addView(loginSheet, new FrameLayout.LayoutParams(-1, -1));
+        loginSheet.requestApplyInsets();
         loginSheet.bringToFront();
         loginSheet.setStatus(t(message));
         refreshActions();
@@ -481,6 +482,7 @@ public final class MainActivity extends Activity {
         if (settingsScreen != null && settingsScreen.getParent() != null) return;
         settingsScreen = newSettingsScreen();
         host.addView(settingsScreen, new ViewGroup.LayoutParams(-1, -1));
+        settingsScreen.requestApplyInsets();
         settingsScreen.requestFocus();
     }
 

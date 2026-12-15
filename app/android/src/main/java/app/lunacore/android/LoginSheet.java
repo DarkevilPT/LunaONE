@@ -98,9 +98,11 @@ final class LoginSheet extends FrameLayout {
         scroll.addView(card, new ScrollView.LayoutParams(-1, -2));
 
         int maxWidth = Math.min(SpaceTheme.dp(context, 480), getResources().getDisplayMetrics().widthPixels - margin * 2);
+        boolean bottomSheet = SpaceTheme.phone(context) &&
+            context.getResources().getConfiguration().screenHeightDp >= 480;
         FrameLayout.LayoutParams frame = new FrameLayout.LayoutParams(maxWidth, -2,
-            SpaceTheme.phone(context) ? Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL : Gravity.CENTER);
-        frame.bottomMargin = SpaceTheme.phone(context) ? margin : 0;
+            bottomSheet ? Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL : Gravity.CENTER);
+        frame.bottomMargin = bottomSheet ? margin : 0;
         addView(scroll, frame);
 
         // Title and close.

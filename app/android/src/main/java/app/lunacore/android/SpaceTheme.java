@@ -206,6 +206,7 @@ final class SpaceTheme {
         private final float[] x = new float[STARS], y = new float[STARS], size = new float[STARS], phase = new float[STARS];
         private final long start = System.currentTimeMillis();
         private boolean running;
+        private float parallax;
 
         Backdrop(Context context) {
             super(context);
@@ -224,6 +225,13 @@ final class SpaceTheme {
             setBackgroundColor(SPACE);
         }
 
+        void setParallax(float value) {
+            float next = Math.max(-.05f, Math.min(.05f, value));
+            if (Math.abs(next - parallax) < .0005f) return;
+            parallax = next;
+            if (running) invalidate();
+        }
+
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             running = true;
@@ -240,14 +248,15 @@ final class SpaceTheme {
             float w = getWidth(), h = getHeight();
             if (w < 1 || h < 1) return;
             float t = (System.currentTimeMillis() - start) / 1000f;
+            float lift = parallax * h;
 
-            // Soft nebula clouds, breathing slowly.
+            // Soft nebula clouds, breathing slowly and drifting with the wall.
             float[] cloudX = {.06f, .82f, .35f}, cloudY = {.10f, .18f, .78f};
             int[] cloudColor = {0x2a6f5cff, 0x241e5cff, 0x1c2ec8ff};
             float[] cloudSize = {.85f, .65f, .75f};
             for (int i = 0; i < 3; i++) {
                 float radius = Math.min(w, h) * cloudSize[i] * (0.92f + 0.08f * (float) Math.sin(t * .2f + i));
-                float cx = cloudX[i] * w, cy = cloudY[i] * h;
+                float cx = cloudX[i] * w, cy = cloudY[i] * h - lift;
                 nebula.setShader(new RadialGradient(cx, cy, radius, cloudColor[i], 0x00060a18, Shader.TileMode.CLAMP));
                 canvas.drawCircle(cx, cy, radius, nebula);
             }
@@ -255,11 +264,12 @@ final class SpaceTheme {
 
             // Two orbits around the upper right corner.
             canvas.save();
-            canvas.rotate(-18, w * .8f, h * .24f);
+            float orbitY = h * .24f - lift * .45f;
+            canvas.rotate(-18, w * .8f, orbitY);
             for (int i = 0; i < 2; i++) {
                 float radius = Math.min(w, h) * (.24f + i * .13f);
-                canvas.drawOval(new RectF(w * .8f - radius, h * .24f - radius * .62f,
-                    w * .8f + radius, h * .24f + radius * .62f), orbit);
+                canvas.drawOval(new RectF(w * .8f - radius, orbitY - radius * .62f,
+                    w * .8f + radius, orbitY + radius * .62f), orbit);
             }
             canvas.restore();
 
@@ -272,7 +282,7 @@ final class SpaceTheme {
                 star.setColor(Color.argb(alpha, (i % 5 == 0 ? 200 : 235), (i % 5 == 0 ? 240 : 240), 255));
                 canvas.drawCircle(sx, sy, size[i] * (i % 6 == 0 ? 1.6f : 1f), star);
             }
-            if (running) postInvalidateDelayed(110);
+            if (running && Motion.enabled()) postInvalidateDelayed(110);
         }
     }
 

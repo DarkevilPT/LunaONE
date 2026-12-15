@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package app.lunacore.android;
 
+import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -75,6 +76,9 @@ final class LibraryScreen extends FrameLayout {
     private final ArrayList<View> controls = new ArrayList<>();
     private final ArrayList<FrameLayout> covers = new ArrayList<>();
     private final ArrayList<TextView> coverTitles = new ArrayList<>();
+    private final ArrayList<FrameLayout> tabViews = new ArrayList<>();
+    private final ArrayList<TextView> tabLabels = new ArrayList<>();
+    private final ArrayList<Float> tabCenters = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::updateSystemStatus;
     private final Runnable rebuild = this::render;
@@ -82,12 +86,14 @@ final class LibraryScreen extends FrameLayout {
     private final Random random = new Random();
 
     private int selected, columns, rows;
+    private int activeTab;
+    private int lastDetail = -1;
     private long touchAt;
     private int insetLeft, insetTop, insetRight, insetBottom;
     private int systemLeft, systemTop, systemRight, systemBottom;
     private int scrollPosition;
     private boolean phone, large, shortScreen;
-    private boolean busy, cancelling;
+    private boolean busy, cancelling, entrancePlayed;
     private float widthDp, heightDp;
     private float gridX, gridY, gridW, gridH, cardW, cardH, cellH, gap, gridUsed;
     private String message = "", banner = "";
@@ -96,6 +102,9 @@ final class LibraryScreen extends FrameLayout {
     private Button play, cancel;
     private LinearLayout bannerBox;
     private ScrollView gridScroll;
+    private View tabIndicator, detailsCopy;
+    private SpaceTheme.Backdrop atmosphere;
+    private float tabIndicatorWidth;
 
     LibraryScreen(Activity activity, Content content, boolean signedIn, int selected, int section, String query,
                   boolean tv, boolean simple, Function<String, String> translate, Supplier<String> systemStatus,
@@ -105,6 +114,7 @@ final class LibraryScreen extends FrameLayout {
         this.signedIn = signedIn;
         this.selected = content.games.isEmpty() ? 0 : Math.max(0, Math.min(selected, content.games.size() - 1));
         this.section = section;
+        this.activeTab = Math.max(0, Math.min(section, SECTIONS.length - 1));
         this.query = query;
         this.tv = tv;
         this.simple = simple;
@@ -214,9 +224,15 @@ final class LibraryScreen extends FrameLayout {
         controls.clear();
         covers.clear();
         coverTitles.clear();
+        tabViews.clear();
+        tabLabels.clear();
+        tabCenters.clear();
         system = null;
         bannerBox = null;
         gridScroll = null;
+        tabIndicator = null;
+        detailsCopy = null;
+        atmosphere = null;
 
         addBackdrop();
         if (signedIn) addHeader();
@@ -235,6 +251,7 @@ final class LibraryScreen extends FrameLayout {
         refreshSelection(true);
         setBusy(busy, cancelling);
         updateSystemStatus();
+        playEntrance();
     }
 
     private float margin() { return phone ? 14 : shortScreen ? 18 : large ? 34 : 24; }
@@ -274,7 +291,8 @@ final class LibraryScreen extends FrameLayout {
     }
 
     private void addBackdrop() {
-        addView(new SpaceTheme.Backdrop(getContext()), fullFrame());
+        atmosphere = new SpaceTheme.Backdrop(getContext());
+        addView(atmosphere, fullFrame());
         View wash = new View(getContext());
         wash.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{0x6603102e, 0x22040b20, 0x44060a1e, 0xcc04030f}));
@@ -326,6 +344,7 @@ final class LibraryScreen extends FrameLayout {
         float tabsW = pillW - bumper * 2 - 16;
         float tabW = tabsW / SECTIONS.length;
         for (int i = 0; i < SECTIONS.length; i++) addSectionTab(tabsX + i * tabW, pillY, tabW, pillH, i);
+        addTabIndicator(tabsX, tabW, pillY, pillH);
         addHeaderActions(actionSize, (headerHeight() - actionSize) / 2);
     }
 
@@ -345,7 +364,10 @@ final class LibraryScreen extends FrameLayout {
         box.setOnClickListener(view -> {
             if (busy) return;
             int step = right ? 1 : -1;
-            actions.section((section + step + SECTIONS.length) % SECTIONS.length);
+            int next = (activeTab + step + SECTIONS.length) % SECTIONS.length;
+            selectTab(next, true);
+            Motion.tap(box);
+            actions.section(next);
         });
         controls.add(box);
         place(this, box, x, y, size, size);
@@ -355,8 +377,43 @@ final class LibraryScreen extends FrameLayout {
         return index == 1 ? t("Continuer") : t(SECTIONS[index]);
     }
 
+    private void addTabIndicator(float tabsX, float tabW, float pillY, float pillH) {
+        tabIndicatorWidth = Math.min(px(52), px(tabW - 18));
+        tabIndicator = new View(getContext());
+        tabIndicator.setBackground(SpaceTheme.gradient(SpaceTheme.CYAN, SpaceTheme.CYAN, px(1.4f), 0, 0));
+        float center = px(tabsX + activeTab * tabW + tabW / 2);
+        FrameLayout.LayoutParams line = new FrameLayout.LayoutParams(Math.round(tabIndicatorWidth), px(2.6f));
+        line.leftMargin = insetLeft + Math.round(center - tabIndicatorWidth / 2);
+        line.topMargin = insetTop + px(pillY + pillH - 9);
+        addView(tabIndicator, line);
+    }
+
+    private void selectTab(int index, boolean animate) {
+        if (index < 0 || index >= SECTIONS.length) return;
+        activeTab = index;
+        paintTabs();
+        if (tabIndicator == null || index >= tabCenters.size()) return;
+        float target = tabCenters.get(index) - tabIndicatorWidth / 2;
+        if (!Motion.enabled() || !animate) {
+            tabIndicator.setX(target);
+            return;
+        }
+        ObjectAnimator slide = ObjectAnimator.ofFloat(tabIndicator, "x", tabIndicator.getX(), target);
+        slide.setDuration(Motion.MOVE + 40);
+        slide.setInterpolator(Motion.spring());
+        slide.start();
+    }
+
+    private void paintTabs() {
+        for (int i = 0; i < tabLabels.size(); i++) {
+            TextView label = tabLabels.get(i);
+            label.setTextColor(i == activeTab ? SpaceTheme.TEXT : SpaceTheme.SECONDARY);
+            label.setTypeface(SpaceTheme.typeface(getContext(), i == activeTab));
+        }
+    }
+
     private void addSectionTab(float x, float y, float w, float h, int index) {
-        boolean active = section == index && query.isEmpty();
+        boolean active = activeTab == index;
         FrameLayout tab = new FrameLayout(getContext());
         tab.setFocusable(true);
         tab.setClickable(true);
@@ -369,19 +426,18 @@ final class LibraryScreen extends FrameLayout {
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
         place(tab, label, 2, 0, w - 4, h - 7);
-        if (active) {
-            View underline = new View(getContext());
-            underline.setBackground(SpaceTheme.gradient(SpaceTheme.CYAN, SpaceTheme.CYAN, px(2), 0, 0));
-            float line = Math.min(52, w - 18);
-            place(tab, underline, (w - line) / 2, h - 9, line, 2.6f);
-        }
         tab.setOnFocusChangeListener((view, focused) -> label.setTextColor(
-            focused || active ? SpaceTheme.TEXT : SpaceTheme.SECONDARY));
+            focused || index == activeTab ? SpaceTheme.TEXT : SpaceTheme.SECONDARY));
         tab.setOnClickListener(view -> {
             if (busy) return;
+            selectTab(index, true);
+            Motion.tap(tab);
             actions.section(index);
         });
         controls.add(tab);
+        tabViews.add(tab);
+        tabLabels.add(label);
+        tabCenters.add((float) px(x + w / 2) + insetLeft);
         place(this, tab, x, y, w, h);
     }
 
@@ -405,6 +461,7 @@ final class LibraryScreen extends FrameLayout {
             focused ? SpaceTheme.CYAN : 0x665b7fbf)));
         box.setOnClickListener(view -> {
             if (busy) return;
+            Motion.tap(box);
             actions.search();
         });
         controls.add(box);
@@ -436,6 +493,7 @@ final class LibraryScreen extends FrameLayout {
             focused ? SpaceTheme.CYAN : 0x665b7fbf)));
         box.setOnClickListener(view -> {
             if (busy) return;
+            Motion.tap(box);
             actions.account();
         });
         controls.add(box);
@@ -457,6 +515,7 @@ final class LibraryScreen extends FrameLayout {
             focused ? SpaceTheme.CYAN : 0x665b7fbf)));
         box.setOnClickListener(view -> {
             if (busy) return;
+            Motion.tap(box);
             actions.settings();
         });
         controls.add(box);
@@ -494,7 +553,13 @@ final class LibraryScreen extends FrameLayout {
         text.setPadding(px(bannerBusy ? 0 : 12), 0, px(12), 0);
         bannerBox.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
         bannerBox.setAlpha(0f);
-        bannerBox.animate().alpha(1f).setDuration(160).start();
+        if (Motion.enabled()) {
+            bannerBox.setTranslationY(-px(8));
+            bannerBox.animate().alpha(1f).translationY(0f).setDuration(Motion.FAST)
+                .setInterpolator(Motion.decelerate()).start();
+        } else {
+            bannerBox.setAlpha(1f);
+        }
     }
 
     private void addWelcome() {
@@ -536,6 +601,7 @@ final class LibraryScreen extends FrameLayout {
         controls.add(signIn);
         controls.add(settings);
         addView(card, frame(x, y, w, h));
+        Motion.enter(card, 0, px(12));
         if (tv) card.post(signIn::requestFocus);
     }
 
@@ -559,6 +625,7 @@ final class LibraryScreen extends FrameLayout {
         detail.setMaxLines(3);
         card.addView(detail);
         addView(card, frame(x, y, w, h));
+        Motion.enter(card, 0, px(10));
     }
 
     private void addGrid() {
@@ -568,7 +635,11 @@ final class LibraryScreen extends FrameLayout {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipChildren(false);
         scroll.setFocusable(false);
-        scroll.setOnScrollChangeListener((view, sx, sy, oldX, oldY) -> scrollPosition = sy);
+        scroll.setOnScrollChangeListener((view, sx, sy, oldX, oldY) -> {
+            scrollPosition = sy;
+            if (atmosphere != null && Motion.enabled())
+                atmosphere.setParallax(Math.min(.04f, sy / (float) Math.max(1, px(gridUsed)) * .05f));
+        });
         gridScroll = scroll;
         FrameLayout gridContent = new FrameLayout(getContext());
         gridContent.setClipChildren(false);
@@ -598,8 +669,10 @@ final class LibraryScreen extends FrameLayout {
                 View placeholder = new View(getContext());
                 placeholder.setBackground(tilePlaceholder(index));
                 place(tile, placeholder, 0, 0, cardW, cardH);
+                Motion.sheen(placeholder);
 
                 ImageView art = new ImageView(getContext());
+                art.setTag("art");
                 art.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 art.setBackground(SpaceTheme.shape(SpaceTheme.CARD, px(11), 0, 0));
                 art.setClipToOutline(true);
@@ -610,6 +683,12 @@ final class LibraryScreen extends FrameLayout {
                 border.setTag("border");
                 border.setBackground(SpaceTheme.shape(Color.TRANSPARENT, px(11), px(1), 0x335b7fbf));
                 place(tile, border, 0, 0, cardW, cardH);
+
+                View glow = new View(getContext());
+                glow.setTag("glow");
+                glow.setAlpha(0f);
+                glow.setBackground(SpaceTheme.shape(Color.TRANSPARENT, px(11), px(2.4f), SpaceTheme.CYAN));
+                place(tile, glow, 0, 0, cardW, cardH);
 
                 if (game.access().equals("locked")) {
                     LineIcon lock = new LineIcon(getContext(), "lock", SpaceTheme.TEXT);
@@ -646,6 +725,13 @@ final class LibraryScreen extends FrameLayout {
             if (gridScroll == scroll && gridUsed > gridH)
                 scroll.scrollTo(0, Math.min(scrollPosition, Math.max(0, Math.round(px(gridUsed - gridH)))));
         });
+    }
+
+    private void playEntrance() {
+        if (entrancePlayed || !Motion.enabled() || covers.isEmpty()) return;
+        entrancePlayed = true;
+        int limit = Math.min(covers.size(), Math.min(14, columns * 2 + 2));
+        for (int i = 0; i < limit; i++) Motion.enter(covers.get(i), i, px(16));
     }
 
     private GradientDrawable tilePlaceholder(int index) {
@@ -694,6 +780,7 @@ final class LibraryScreen extends FrameLayout {
         LinearLayout.LayoutParams lineSize = new LinearLayout.LayoutParams(-1, -2);
         lineSize.topMargin = px(4);
         copy.addView(line, lineSize);
+        detailsCopy = copy;
         card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
 
         cancel = SpaceTheme.button(getContext(), t("Annuler"), false, actions::cancel);
@@ -807,6 +894,7 @@ final class LibraryScreen extends FrameLayout {
             focused ? SpaceTheme.CYAN_FAINT : Color.TRANSPARENT, px(18), focused ? px(1) : 0, SpaceTheme.CYAN)));
         box.setOnClickListener(view -> {
             if (busy) return;
+            Motion.tap(box);
             action.run();
         });
         controls.add(box);
@@ -832,6 +920,8 @@ final class LibraryScreen extends FrameLayout {
         if (content.games.isEmpty()) return;
         if (selected >= content.games.size()) selected = 0;
         Content.Game game = content.games.get(selected);
+        boolean changed = lastDetail != selected;
+        lastDetail = selected;
         if (title != null) title.setText(game.title().toUpperCase(Locale.ROOT));
         if (offer != null) {
             offer.setText(game.offer());
@@ -844,6 +934,10 @@ final class LibraryScreen extends FrameLayout {
         if (play != null) {
             play.setText((game.access().equals("locked") ? "" : "\u25B6   ") + t("JOUER"));
             play.setContentDescription(game.access().equals("locked") ? t("Nécessite Luna Premium") : t("Jouer"));
+        }
+        if (changed) {
+            if (detailsCopy != null) Motion.swap(detailsCopy, px(6));
+            if (play != null) Motion.pulse(play);
         }
         for (int i = 0; i < covers.size(); i++) {
             updateCover(covers.get(i), i == selected);
@@ -863,16 +957,15 @@ final class LibraryScreen extends FrameLayout {
 
     private void updateCover(FrameLayout cover, boolean selected) {
         View tile = cover.getChildCount() > 0 ? cover.getChildAt(0) : cover;
-        tile.setScaleX(selected && !simple ? 1.035f : 1);
-        tile.setScaleY(selected && !simple ? 1.035f : 1);
-        tile.setTranslationZ(px(selected ? 8 : 0));
+        boolean active = selected && !simple;
+        tile.setTranslationZ(px(active ? 8 : 0));
+        Motion.scale(tile, active ? 1.035f : 1f);
         if (simple) return;
         FrameLayout frame = (FrameLayout) tile;
         for (int i = 0; i < frame.getChildCount(); i++) {
             View child = frame.getChildAt(i);
-            if ("border".equals(child.getTag()))
-                child.setBackground(SpaceTheme.shape(Color.TRANSPARENT, px(11), px(selected ? 2.4f : 1),
-                    selected ? SpaceTheme.CYAN : 0x335b7fbf));
+            if ("glow".equals(child.getTag())) Motion.alpha(child, selected ? 1f : 0f);
+            if ("art".equals(child.getTag())) Motion.scale(child, selected ? 1.06f : 1f);
         }
     }
 

@@ -10,21 +10,18 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.Bitmap;
-import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
-import android.net.Uri;
-import android.net.ConnectivityManager;
-import android.net.NetworkCapabilities;
-import android.net.wifi.WifiManager;
-import android.os.BatteryManager;
-import android.telephony.TelephonyManager;
-import android.os.Bundle;
-import android.os.Build;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.telephony.TelephonyManager;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -37,13 +34,11 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.ImageView;
-import android.widget.Spinner;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.File;
@@ -52,11 +47,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int BG = 0xfff5f3fa;
-    private static final int INK = 0xff211c34;
-    private static final int MUTED = 0xff625a78;
-    private static final int ACCENT = 0xff4930b1;
     private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor();
+    // Playback gets its own thread so a game that is closing never blocks the library.
+    private static final ExecutorService PLAYER = Executors.newCachedThreadPool();
+    private static final int ALL_GAMES = 2;
 
     static { System.loadLibrary("lunaone_android"); }
 
@@ -76,7 +70,6 @@ public final class MainActivity extends Activity {
     private static native String[] nativePlaybackChoices(boolean canChooseDecoder);
     private static native boolean nativeSelectPlaybackChoice(int row, int choice, boolean canChooseDecoder);
     private static native boolean nativeSimpleLibrary();
-    private static native String nativePreferredMarket();
     private static native String nativeCheckUpdates(String installed);
     private static native void nativeSetDisplay(int height, int refresh);
     private static native boolean nativeVirtualKeyboard();
@@ -109,8 +102,8 @@ public final class MainActivity extends Activity {
     }
 
     private boolean showingAllGames() {
-        return screen == Screen.CATALOG && active == null && section == ALL_GAMES && searchText.isEmpty() &&
-            settingsScreen == null && catalog != null;
+        return screen == Screen.DASHBOARD && active == null && section == ALL_GAMES && searchText.isEmpty() &&
+            settingsScreen == null && loginSheet == null && catalog != null;
     }
 
     private void refreshExplored() {
@@ -132,12 +125,10 @@ public final class MainActivity extends Activity {
                 catalog = grown;
                 for (int i = 0; i < catalog.games.size(); i++)
                     if (catalog.games.get(i).title().equals(title)) selectedGame = i;
-                showCatalog("");
+                showDashboard("");
             });
         });
     }
-
-    private static final int ALL_GAMES = 2;
 
     // Called by JNI for explicit decoder choices on Android 10 and later.
     private static String findAvcDecoder(int preference, int width, int height) {
@@ -155,19 +146,32 @@ public final class MainActivity extends Activity {
         return null;
     }
 
-    private enum Screen { LOGIN, CATALOG, PLAYER }
+    private enum Screen { DASHBOARD, PLAYER }
     private interface Operation { String[] run(Job job); }
 
     private final class Job {
         volatile boolean cancelled;
         private final Screen screen;
+        // Part of the Amazon sign-in: the sheet shows the code and live status.
+        private final boolean login;
+        // False while the native call cannot watch the flag (restore, sign out).
+        private final boolean cancellable;
 
-        Job(Screen screen) { this.screen = screen; }
+        Job(Screen screen, boolean login, boolean cancellable) {
+            this.screen = screen;
+            this.login = login;
+            this.cancellable = cancellable;
+        }
 
         public void onStatus(String message) {
             runOnUiThread(() -> {
                 if (active != this || cancelled || destroyed) return;
-                if (screen == Screen.LOGIN && codePanel != null) codePanel.setVisibility(View.GONE);
+                if (login && catalogLoading(message)) {
+                    // The Amazon sign-in is confirmed: the catalogue loads inside
+                    // the dashboard, with its progress at the top.
+                    closeLogin();
+                    MainActivity.this.notify(message, true);
+                }
                 setStatus(message);
             });
         }
@@ -176,6 +180,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (active != this || cancelled || destroyed ||
                     (loadingScreen != null && loadingScreen.getVisibility() == View.VISIBLE)) return;
+                if (hud == null) return;
                 hud.setText(rates.isEmpty() ? "" : rates + connectionAndBattery());
                 hud.setVisibility(rates.isEmpty() ? View.GONE : View.VISIBLE);
             });
@@ -184,19 +189,33 @@ public final class MainActivity extends Activity {
         public void onCode(String code, String url) {
             runOnUiThread(() -> {
                 if (active != this || cancelled || destroyed) return;
-                deviceCode = code;
-                verificationUrl = url;
-                codeValue.setText(code);
-                showQr(url);
-                if (verificationAddress != null) verificationAddress.setText(url);
-                codePanel.setVisibility(View.VISIBLE);
+                deviceCode = code == null ? "" : code;
+                verificationUrl = url == null ? "" : url;
+                awaitingConfirmation = true;
+                if (loginSheet == null) openLogin("");
+                if (loginSheet != null) {
+                    loginSheet.showCode(deviceCode, verificationUrl);
+                    loginSheet.setStatus(t("Confirme ce code sur Amazon, puis reviens dans LunaONE."));
+                }
                 setStatus("Confirme ce code sur Amazon, puis reviens dans LunaONE.");
             });
         }
     }
 
-    private final ArrayList<View> actions = new ArrayList<>();
-    private Screen screen = Screen.LOGIN;
+    private static boolean catalogLoading(String message) {
+        String text = message == null ? "" : message.toLowerCase(java.util.Locale.ROOT);
+        return text.contains("catalog") || text.contains("katalog") || text.contains("каталог") ||
+            text.contains("目录");
+    }
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable clearBanner = () -> {
+        bannerText = "";
+        bannerBusy = false;
+    };
+
+    private FrameLayout host;
+    private Screen screen = Screen.DASHBOARD;
     private Job active;
     private boolean destroyed;
     private WifiManager.WifiLock wifiLock;
@@ -215,39 +234,54 @@ public final class MainActivity extends Activity {
     // Bit 1: A and B swapped, also in LunaONE's own screens.
     private int controllerOptions = -1;
     private SettingsScreen settingsScreen;
+    private LoginSheet loginSheet;
+    private LibraryScreen library;
     private boolean savedDevice;
     private boolean tv;
     private String[] markets = new String[0];
-    private LibraryScreen.Content catalog;
-    private LibraryScreen library;
+    private LibraryScreen.Content catalog = LibraryScreen.Content.empty();
     private String deviceCode = "", verificationUrl = "", searchText = "";
+    private String bannerText = "";
+    private boolean bannerBusy;
+    // Amazon asked for confirmation: a return from the browser retries the load.
+    private boolean awaitingConfirmation;
     private int marketIndex;
     private int selectedGame;
     private int section = ALL_GAMES;
     private int gamepadId = -1, buttons, hatButtons, left, right, lx, ly, rx, ry;
-    private TextView status, codeValue, verificationAddress, hud;
-    private ImageView codeQr;
-    private LinearLayout body, codePanel;
-    private Button cancel;
-    private View preferredFocus;
+    private TextView status, hud;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         current = this;
+        SpaceTheme.load(this);
         tv = TvUi.enabled(this);
         if (tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        host = new FrameLayout(this);
+        host.setBackgroundColor(SpaceTheme.SPACE);
+        setContentView(host);
+        host.requestApplyInsets();
         try {
             nativeConfigure(new File(getFilesDir(), "engine").getAbsolutePath());
             reportDisplay();
             markets = nativeMarkets();
-            for (int i = 0; i < markets.length; i += 2)
+            if (markets == null) markets = new String[0];
+            for (int i = 0; i + 1 < markets.length; i += 2)
                 if (markets[i].equals("fr")) marketIndex = i / 2;
             savedDevice = nativeHasRegistration();
-            showLogin("");
-            if (savedDevice) begin("Chargement du catalogue Luna…", job -> nativeRestore());
         } catch (RuntimeException error) {
-            showLogin(error.getMessage());
+            showDashboard(error.getMessage());
+            return;
         }
+        showDashboard("");
+        if (savedDevice) restore();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Back from the Amazon page: the sign-in did not reach the dashboard yet.
+        if (screen == Screen.DASHBOARD && active == null && savedDevice && awaitingConfirmation &&
+            (catalog == null || catalog.games.isEmpty())) restore();
     }
 
     @Override protected void onPause() {
@@ -258,6 +292,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         destroyed = true;
         if (current == this) current = null;
+        ui.removeCallbacksAndMessages(null);
         holdWifi(false);
         stopLoadingPulse();
         if (active != null) active.cancelled = true;
@@ -266,8 +301,15 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (screen == Screen.PLAYER) stopPlayer();
+        else if (settingsScreen != null) closeSettings();
+        else if (loginSheet != null) {
+            if (active == null) {
+                closeLogin();
+                showDashboard("");
+            }
+        }
         else if (active != null) cancelJob();
-        else if (screen == Screen.CATALOG && !searchText.isEmpty()) openCatalog(section, false);
+        else if (!searchText.isEmpty()) openCatalog(section, false);
         else super.onBackPressed();
     }
 
@@ -283,172 +325,118 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    private Button button(String label, boolean primary, Runnable action) {
-        Button view = new Button(this);
-        view.setText(t(label));
-        view.setAllCaps(false);
-        view.setTextSize(14);
-        if (tv) {
-            TvUi.button(view, primary, INK, getResources().getDisplayMetrics().density);
-        } else if (primary) {
-            view.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
-            view.setTextColor(Color.WHITE);
-        }
-        view.setOnClickListener(v -> action.run());
-        return view;
-    }
-
-    private Button action(String label, boolean primary, Runnable operation) {
-        Button view = button(label, primary, operation);
-        actions.add(view);
-        return view;
-    }
-
-    private void base(String subtitle) {
-        actions.clear();
-        codePanel = null;
-        verificationAddress = null;
-        preferredFocus = null;
-        body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setBackgroundColor(BG);
-        body.setOnApplyWindowInsetsListener((view, insets) -> {
-            int horizontal = dp(tv ? 44 : 20);
-            view.setPadding(horizontal + insets.getSystemWindowInsetLeft(), dp(tv ? 24 : 16) + insets.getSystemWindowInsetTop(),
-                            horizontal + insets.getSystemWindowInsetRight(), dp(tv ? 22 : 10) + insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        // Status/navigation bar insets are routed into catalog margins on Android 15+.
-        setContentView(body);
-        body.requestApplyInsets();
-        TextView title = text("LunaONE", tv ? 40 : 33, INK);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        body.addView(title);
-        TextView section = text(t(subtitle), tv ? 20 : 16, MUTED);
-        LinearLayout.LayoutParams sectionSize = new LinearLayout.LayoutParams(-1, -2);
-        sectionSize.bottomMargin = dp(14);
-        body.addView(section, sectionSize);
-    }
-
-    private void footer(String message) {
-        status = text(t(message), tv ? 17 : 14, MUTED);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        status.setPadding(0, dp(8), 0, 0);
-        body.addView(status);
-        cancel = button("Annuler", false, this::cancelJob);
-        cancel.setVisibility(View.GONE);
-        body.addView(cancel, new LinearLayout.LayoutParams(tv ? -2 : -1, -2));
-    }
-
-    private void showLogin(String message) {
-        screen = Screen.LOGIN;
-        base("Connexion Amazon");
-        LinearLayout form = body;
-        LinearLayout panels = null;
-        if (tv) {
-            panels = new LinearLayout(this);
-            body.addView(panels, new LinearLayout.LayoutParams(-1, 0, 1));
-            form = new LinearLayout(this);
-            form.setOrientation(LinearLayout.VERTICAL);
-            form.setPadding(0, 0, dp(28), 0);
-            panels.addView(form, new LinearLayout.LayoutParams(0, -1, 1));
-        }
-        if (savedDevice) {
-            preferredFocus = action("Réessayer le chargement", true, () -> begin("Chargement du catalogue Luna…",
-                                                                                 job -> nativeRestore()));
-            form.addView(preferredFocus);
-            form.addView(action("Se déconnecter", false, this::confirmSignOut));
-        } else if (markets.length > 0) {
-            form.addView(text(t("Pays du compte"), tv ? 18 : 14, MUTED));
-            Spinner spinner = new Spinner(this);
-            String[] labels = new String[markets.length / 2];
-            for (int i = 0; i < labels.length; i++) labels[i] = markets[2 * i + 1];
-            ArrayAdapter<String> regions = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
-            regions.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            spinner.setAdapter(regions);
-            String preferredMarket = nativePreferredMarket();
-            for (int i = 0; i < labels.length; ++i)
-                if (markets[2 * i].equals(preferredMarket)) marketIndex = i;
-            spinner.setSelection(marketIndex);
-            actions.add(spinner);
-            if (tv) {
-                TvUi.focusable(spinner);
-                spinner.setOnFocusChangeListener((view, focused) -> view.setBackgroundTintList(
-                    ColorStateList.valueOf(focused ? TvUi.FOCUS : MUTED)));
-            }
-            form.addView(spinner, new LinearLayout.LayoutParams(-1, dp(tv ? 58 : 48)));
-            preferredFocus = action("Créer un code", true, () -> {
-                marketIndex = spinner.getSelectedItemPosition();
-                begin("Création du code Amazon…", job -> nativeConnect(markets[2 * marketIndex], job));
-            });
-            form.addView(preferredFocus);
-        }
-        form.addView(action("Réglages", false, this::videoSettings));
-        codePanel = new LinearLayout(this);
-        codePanel.setOrientation(LinearLayout.VERTICAL);
-        codePanel.setPadding(dp(tv ? 26 : 16), dp(tv ? 24 : 10), dp(tv ? 26 : 16), dp(tv ? 24 : 10));
-        codePanel.setBackground(TvUi.shape(Color.WHITE, dp(14), 0, 0));
-        codeValue = text("", tv ? 50 : 30, INK);
-        codeValue.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        codeQr = new ImageView(this);
-        codeQr.setContentDescription("QR");
-        codeQr.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int qrSize = dp(tv ? 132 : 125);
-        LinearLayout.LayoutParams qrLayout = new LinearLayout.LayoutParams(qrSize, qrSize);
-        qrLayout.gravity = Gravity.CENTER_HORIZONTAL;
-        if (tv) {
-            codePanel.addView(text(t("Scanne le QR code et saisis le code Amazon."), 18, MUTED));
-            codePanel.addView(codeQr, qrLayout);
-            verificationAddress = text("", 21, ACCENT);
-            verificationAddress.setPadding(0, dp(12), 0, dp(8));
-            codePanel.addView(verificationAddress);
-            codePanel.addView(codeValue);
-            panels.addView(codePanel, new LinearLayout.LayoutParams(0, -2, 1.2f));
-        } else {
-            codeValue.setTextIsSelectable(true);
-            codePanel.addView(codeQr, qrLayout);
-            codePanel.addView(codeValue);
-            codePanel.addView(button("Copier le code", false, () -> {
-                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                clipboard.setPrimaryClip(ClipData.newPlainText("Code Amazon", deviceCode));
-            }));
-            codePanel.addView(button("Ouvrir Amazon", true, () -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(verificationUrl)));
-                } catch (ActivityNotFoundException error) {
-                    setStatus("Ouvre cette page sur un autre appareil. " + verificationUrl);
-                }
-            }));
-            body.addView(codePanel);
-        }
-        codePanel.setVisibility(View.GONE);
-        footer(message);
-        refreshActions();
-    }
-
-    private void showCatalog(String message) {
-        screen = Screen.CATALOG;
-        codePanel = null;
-        actions.clear();
-        library = new LibraryScreen(this, catalog, selectedGame, section, searchText, tv, nativeSimpleLibrary(),
-            this::t, this::connectionAndBattery, new LibraryScreen.Actions() {
+    // The dashboard, with the library when signed in and the sign-in prompt when not.
+    private void showDashboard(String message) {
+        if (destroyed) return;
+        screen = Screen.DASHBOARD;
+        if (host.getParent() == null) setContentView(host);
+        LibraryScreen.Content content = catalog == null ? LibraryScreen.Content.empty() : catalog;
+        boolean simple;
+        try { simple = nativeSimpleLibrary(); }
+        catch (RuntimeException unavailable) { simple = false; }
+        LibraryScreen dashboard = new LibraryScreen(this, content, savedDevice, selectedGame, section, searchText, tv,
+            simple, this::t, this::connectionAndBattery, new LibraryScreen.Actions() {
                 @Override public void selection(int index) { selectedGame = index; }
                 @Override public void play(int index) { startPlayer(index); }
                 @Override public void section(int index) { openCatalog(index, false); }
                 @Override public void search() { showSearch(); }
+                @Override public void login() { openLogin(""); }
                 @Override public void account() { showAccount(); }
                 @Override public void settings() { videoSettings(); }
                 @Override public void cancel() { cancelJob(); }
             });
-        library.setStatus(t(message));
-        setContentView(library);
-        library.requestApplyInsets();
+        dashboard.setStatus(t(message));
+        if (library != null && library.getParent() == host) host.removeView(library);
+        host.addView(dashboard, 0, new FrameLayout.LayoutParams(-1, -1));
+        library = dashboard;
+        dashboard.requestApplyInsets();
+        if (bannerBusy || !bannerText.isEmpty()) dashboard.setBanner(t(bannerText), bannerBusy);
+        if (loginSheet != null) loginSheet.bringToFront();
+        if (settingsScreen != null) settingsScreen.bringToFront();
         refreshActions();
         if (exploredWaiting) scheduleExplored();
     }
 
+    private void restore() {
+        if (active != null) return;
+        if (catalog == null || catalog.games.isEmpty()) notify("Reconnexion à Luna…", true);
+        begin("Chargement du catalogue Luna…", job -> nativeRestore(), () -> {}, true, false);
+    }
+
+    private void openLogin(String message) {
+        if (loginSheet != null) {
+            if (active == null && loginSheet.showsCode()) loginSheet.reset();
+            loginSheet.setStatus(t(message));
+            return;
+        }
+        if (screen == Screen.PLAYER || destroyed) return;
+        loginSheet = new LoginSheet(this, markets, marketIndex, savedDevice, this::t, new LoginSheet.Actions() {
+            @Override public byte[] qr(String url) {
+                try { return nativeQr(url); }
+                catch (RuntimeException unavailable) { return null; }
+            }
+
+            @Override public void create(int index) {
+                if (markets.length < 2) {
+                    loginSheet.setStatus(t("Le compte Amazon est indisponible."));
+                    return;
+                }
+                marketIndex = Math.max(0, Math.min(index, markets.length / 2 - 1));
+                begin("Création du code Amazon…", job -> nativeConnect(markets[2 * marketIndex], job),
+                    () -> {}, true, true);
+            }
+
+            @Override public void retry() { restore(); }
+
+            @Override public void signOut() { confirmSignOut(); }
+
+            @Override public void settings() { videoSettings(); }
+
+            @Override public void cancel() { cancelJob(); }
+
+            @Override public void copy(String code) {
+                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                clipboard.setPrimaryClip(ClipData.newPlainText("Code Amazon", code));
+                if (loginSheet != null) loginSheet.setStatus(t("Code copié."));
+            }
+
+            @Override public void open(String url) {
+                String page = url == null ? "" : url.trim();
+                if (!page.startsWith("http://") && !page.startsWith("https://")) page = "https://" + page;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page)));
+                } catch (ActivityNotFoundException | SecurityException failure) {
+                    ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Page Amazon", page));
+                    if (loginSheet != null) loginSheet.setStatus(t("Impossible d’ouvrir la page Amazon."));
+                }
+            }
+
+            @Override public void close() {
+                if (active != null) return;
+                closeLogin();
+                showDashboard("");
+            }
+        });
+        host.addView(loginSheet, new FrameLayout.LayoutParams(-1, -1));
+        loginSheet.requestApplyInsets();
+        loginSheet.bringToFront();
+        loginSheet.setStatus(t(message));
+        refreshActions();
+    }
+
+    private void closeLogin() {
+        if (loginSheet == null) return;
+        if (loginSheet.getParent() instanceof ViewGroup parent) parent.removeView(loginSheet);
+        loginSheet = null;
+    }
+
     private void showAccount() {
         if (active != null) return;
+        if (catalog == null || (catalog.name.isEmpty() && catalog.plan.isEmpty())) {
+            openLogin("");
+            return;
+        }
         String detail = catalog.name;
         if (!catalog.plan.isEmpty()) detail += (detail.isEmpty() ? "" : "\n") + catalog.plan;
         new AlertDialog.Builder(this).setTitle(t("Compte")).setMessage(detail)
@@ -457,7 +445,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showSearch() {
-        if (active != null) return;
+        if (active != null || loginSheet != null) return;
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -493,20 +481,6 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void showQr(String url) {
-        byte[] cells = nativeQr(url);
-        if (cells == null || cells.length == 0) return;
-        int side = (int) Math.sqrt(cells.length);
-        int scale = 5;
-        int[] pixels = new int[side * side * scale * scale];
-        for (int y = 0; y < side * scale; y++)
-            for (int x = 0; x < side * scale; x++)
-                pixels[y * side * scale + x] = cells[y / scale * side + x / scale] == 0 ? Color.WHITE : Color.BLACK;
-        codeQr.setImageBitmap(Bitmap.createBitmap(pixels, side * scale, side * scale, Bitmap.Config.ARGB_8888));
-    }
-
-    private record Setting(String title, int selected, String[] values) {}
-
     // The screen's physical size and refresh rate, for the automatic video mode.
     private void reportDisplay() {
         try {
@@ -517,11 +491,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    // The settings screen shared by every LunaONE client, over the current screen.
+    // The settings screen shared by every LunaONE client, over the dashboard.
     private void videoSettings() {
+        if (screen == Screen.PLAYER) return;
         if (settingsScreen != null && settingsScreen.getParent() != null) return;
         settingsScreen = newSettingsScreen();
-        addContentView(settingsScreen, new ViewGroup.LayoutParams(-1, -1));
+        host.addView(settingsScreen, new ViewGroup.LayoutParams(-1, -1));
+        settingsScreen.requestApplyInsets();
         settingsScreen.requestFocus();
     }
 
@@ -539,6 +515,8 @@ public final class MainActivity extends Activity {
                 return new String[]{"LunaONE  V" + version, t("Crédit") + "  KazaR-RooT",
                     t("Projet non affilié à Amazon ni à Amazon Luna.")};
             }
+            @Override public int theme() { return SpaceTheme.theme(); }
+            @Override public int font() { return SpaceTheme.font(); }
             @Override public boolean signedIn() { return savedDevice; }
         }, new SettingsScreen.Actions() {
             @Override public void apply(int choice, int value) {
@@ -549,6 +527,12 @@ public final class MainActivity extends Activity {
                     setStatus(failure.getMessage());
                 }
                 controllerOptions = -1;
+            }
+            @Override public void theme(int index) {
+                SpaceTheme.setTheme(MainActivity.this, index);
+            }
+            @Override public void font(int index) {
+                SpaceTheme.setFont(MainActivity.this, index);
             }
             @Override public void checkUpdates() { checkForUpdates(); }
             @Override public void signOut() {
@@ -563,9 +547,8 @@ public final class MainActivity extends Activity {
         if (settingsScreen == null) return;
         if (settingsScreen.getParent() instanceof ViewGroup parent) parent.removeView(settingsScreen);
         settingsScreen = null;
-        // Language and library view may have changed.
-        if (screen == Screen.CATALOG && active == null) showCatalog("");
-        else if (screen == Screen.LOGIN && active == null) showLogin("");
+        // Language, library view and the account may have changed.
+        if (screen == Screen.DASHBOARD) showDashboard("");
     }
 
     private void checkForUpdates() {
@@ -612,6 +595,7 @@ public final class MainActivity extends Activity {
 
     private void openCatalog(int category, boolean explore) {
         if (active != null) return;
+        closeLogin();
         begin(explore ? "Exploration du catalogue Luna…" : "Chargement du catalogue…",
             job -> nativeCatalog(job, category, explore), () -> {
                 section = category;
@@ -626,16 +610,21 @@ public final class MainActivity extends Activity {
             .setPositiveButton(t("Se déconnecter"), (dialog, which) -> begin("Déconnexion…", job -> {
                 nativeSignOut();
                 return null;
-            })).show();
+            }, () -> {}, true, false)).show();
     }
 
     private void begin(String message, Operation operation) {
-        begin(message, operation, () -> {});
+        begin(message, operation, () -> {}, false, true);
     }
 
     private void begin(String message, Operation operation, Runnable applySelection) {
+        begin(message, operation, applySelection, false, true);
+    }
+
+    private void begin(String message, Operation operation, Runnable applySelection, boolean login,
+                       boolean cancellable) {
         if (active != null) return;
-        Job job = new Job(screen);
+        Job job = new Job(screen, login, cancellable);
         active = job;
         setStatus(message);
         refreshActions();
@@ -666,52 +655,50 @@ public final class MainActivity extends Activity {
                     catalog = new LibraryScreen.Content(items);
                     applySelection.run();
                     selectedGame = 0;
-                    showCatalog(detail);
-                } else if (screen == Screen.CATALOG && savedDevice) {
-                    setStatus(job.cancelled ? "Opération annulée." : detail);
-                    refreshActions();
-                } else {
-                    catalog = null;
-                    library = null;
+                    awaitingConfirmation = false;
+                    closeLogin();
+                    showDashboard("");
+                    if (login) notify("Connexion réussie.", false);
+                    else refreshActions();
+                    return;
+                }
+                String note = job.cancelled ? "Opération annulée." : detail;
+                if (!persisted) {
+                    catalog = LibraryScreen.Content.empty();
                     section = ALL_GAMES;
                     searchText = "";
-                    showLogin(job.cancelled ? "Opération annulée." : detail);
+                    awaitingConfirmation = false;
+                    if (login) closeLogin();
+                    showDashboard(note);
+                    return;
+                }
+                if (catalog == null || catalog.games.isEmpty()) catalog = LibraryScreen.Content.empty();
+                showDashboard(note);
+                if (login) {
+                    openLogin(note);
+                    if (!note.isEmpty()) notify(note, false);
                 }
             });
         });
     }
 
     private void cancelJob() {
-        if (active == null) return;
+        if (active == null || !active.cancellable) return;
         active.cancelled = true;
-        if (codePanel != null) codePanel.setVisibility(View.GONE);
         setStatus("Annulation…");
         refreshActions();
     }
 
     private void refreshActions() {
-        if (screen == Screen.CATALOG) {
-            library.setBusy(active != null, active != null && active.cancelled);
-            return;
-        }
-        boolean available = active == null;
-        for (View action : actions) action.setEnabled(available);
-        cancel.setVisibility(available ? View.GONE : View.VISIBLE);
-        cancel.setEnabled(!available && !active.cancelled);
-        if (tv) {
-            View focus = available ? preferredFocus : cancel;
-            if (focus != null && focus.isEnabled()) {
-                focus.requestFocus();
-            }
-        }
+        Job job = active;
+        boolean busy = job != null;
+        if (library != null) library.setBusy(busy, busy && job.cancelled);
+        if (loginSheet != null) loginSheet.setBusy(busy, busy && job.cancellable);
     }
 
     private void setStatus(String value) {
-        if (screen == Screen.CATALOG) {
-            library.setStatus(t(value));
-            return;
-        }
-        if (screen == Screen.PLAYER && loadingScreen != null) {
+        if (screen == Screen.PLAYER) {
+            if (loadingScreen == null) return;
             if (value.isEmpty()) {
                 stopLoadingPulse();
                 loadingScreen.setVisibility(View.GONE);
@@ -731,7 +718,18 @@ public final class MainActivity extends Activity {
             }
             return;
         }
-        status.setText(t(value));
+        String text = t(value);
+        if (library != null) library.setStatus(text);
+        if (loginSheet != null) loginSheet.setStatus(text);
+    }
+
+    // A notification inside the dashboard: reconnecting, then signed in, or an error.
+    private void notify(String message, boolean working) {
+        bannerText = message == null ? "" : message;
+        bannerBusy = working;
+        if (library != null) library.setBanner(t(bannerText), bannerBusy);
+        ui.removeCallbacks(clearBanner);
+        if (!working && !bannerText.isEmpty()) ui.postDelayed(clearBanner, 3800);
     }
 
     private void startLoadingPulse() {
@@ -759,7 +757,7 @@ public final class MainActivity extends Activity {
 
     private FrameLayout launchScreen(LibraryScreen.Content.Game game) {
         FrameLayout screen = new FrameLayout(this);
-        screen.setBackgroundColor(0xff100d1d);
+        screen.setBackgroundColor(SpaceTheme.SPACE);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.luna_icon);
         FrameLayout.LayoutParams logoSize = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.START);
@@ -773,18 +771,18 @@ public final class MainActivity extends Activity {
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         cover.setContentDescription(game.title());
-        cover.setBackground(TvUi.shape(0xff251939, dp(12), 0, 0));
+        cover.setBackground(SpaceTheme.shape(SpaceTheme.CARD, dp(12), dp(1), SpaceTheme.RING));
         cover.setClipToOutline(true);
         content.addView(cover, new LinearLayout.LayoutParams(dp(tv ? 144 : 105), dp(tv ? 192 : 140)));
         Artwork.show(cover, game.cover());
-        status = text(t("Préparation du flux…"), tv ? 22 : 16, Color.WHITE);
+        status = text(t("Préparation du flux…"), tv ? 22 : 16, SpaceTheme.TEXT);
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(12), dp(15), dp(12), dp(12));
         content.addView(status);
         LinearLayout squares = new LinearLayout(this);
         for (int i = 0; i < loadingSteps.length; ++i) {
             View square = new View(this);
-            square.setBackground(TvUi.shape(Color.WHITE, dp(2), 0, 0));
+            square.setBackground(SpaceTheme.shape(SpaceTheme.CYAN, dp(2), 0, 0));
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(11), dp(11));
             size.setMargins(dp(5), 0, dp(5), 0);
             squares.addView(square, size);
@@ -808,16 +806,18 @@ public final class MainActivity extends Activity {
         Button view = new Button(this);
         view.setText(label);
         view.setAllCaps(false);
-        view.setTextColor(Color.WHITE);
+        view.setTextColor(SpaceTheme.TEXT);
         view.setTextSize(tv ? 17 : 15);
-        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         view.setStateListAnimator(null);
         view.setPadding(dp(22), 0, dp(22), 0);
         view.setFocusable(true);
         android.graphics.drawable.StateListDrawable look = new android.graphics.drawable.StateListDrawable();
-        look.addState(new int[]{android.R.attr.state_focused}, TvUi.shape(0x55aa88ff, dp(24), dp(3), 0xffaa88ff));
-        look.addState(new int[]{android.R.attr.state_pressed}, TvUi.shape(0x55aa88ff, dp(24), dp(3), 0xffaa88ff));
-        look.addState(new int[]{}, TvUi.shape(0xe818142b, dp(24), dp(1), 0x867d718e));
+        look.addState(new int[]{android.R.attr.state_focused},
+            SpaceTheme.shape(SpaceTheme.CYAN_FAINT, dp(24), dp(3), SpaceTheme.CYAN));
+        look.addState(new int[]{android.R.attr.state_pressed},
+            SpaceTheme.shape(SpaceTheme.CYAN_FAINT, dp(24), dp(3), SpaceTheme.CYAN));
+        look.addState(new int[]{}, SpaceTheme.shape(SpaceTheme.GLASS, dp(24), dp(1), SpaceTheme.RING));
         view.setBackground(look);
         view.setOnClickListener(clicked -> action.run());
         return view;
@@ -834,12 +834,12 @@ public final class MainActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
         panel.setPadding(dp(36), dp(28), dp(36), dp(26));
-        panel.setBackground(TvUi.shape(0xf218142b, dp(22), dp(1), 0x867d718e));
-        TextView title = text(t("Annuler le lancement du jeu"), tv ? 22 : 18, Color.WHITE);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        panel.setBackground(SpaceTheme.shape(SpaceTheme.GLASS_HIGH, dp(22), dp(1), SpaceTheme.RING));
+        TextView title = text(t("Annuler le lancement du jeu"), tv ? 22 : 18, SpaceTheme.TEXT);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         panel.addView(title, new LinearLayout.LayoutParams(-2, -2));
-        TextView question = text(t("Êtes-vous sûr ?"), tv ? 18 : 15, 0xffc7bdd4);
+        TextView question = text(t("Êtes-vous sûr ?"), tv ? 18 : 15, SpaceTheme.SECONDARY);
         question.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(-2, -2);
         below.topMargin = dp(8);
@@ -873,11 +873,15 @@ public final class MainActivity extends Activity {
     }
 
     private void startPlayer(int index) {
-        if (active != null || index < 0 || index >= catalog.games.size()) return;
+        if (active != null || catalog == null || index < 0 || index >= catalog.games.size()) return;
+        closeLogin();
+        if (settingsScreen != null && settingsScreen.getParent() instanceof ViewGroup parent)
+            parent.removeView(settingsScreen);
+        settingsScreen = null;
         selectedGame = index;
         screen = Screen.PLAYER;
         surfaceStarted = false;
-        Job job = new Job(Screen.PLAYER);
+        Job job = new Job(Screen.PLAYER, false, true);
         active = job;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
@@ -890,7 +894,7 @@ public final class MainActivity extends Activity {
         gamepadId = -1;
         getSystemService(android.hardware.input.InputManager.class).registerInputDeviceListener(controllers, null);
         FrameLayout player = new FrameLayout(this);
-        player.setBackgroundColor(Color.BLACK);
+        player.setBackgroundColor(android.graphics.Color.BLACK);
         SurfaceView picture = new SurfaceView(this);
         player.addView(picture, new FrameLayout.LayoutParams(-1, -1));
         player.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
@@ -903,10 +907,10 @@ public final class MainActivity extends Activity {
         });
         loadingScreen = launchScreen(catalog.games.get(index));
         player.addView(loadingScreen, new FrameLayout.LayoutParams(-1, -1));
-        hud = text("", tv ? 19 : 15, Color.WHITE);
+        hud = text("", tv ? 19 : 15, android.graphics.Color.WHITE);
         hud.setSingleLine(true);
         hud.setPadding(dp(10), dp(6), dp(10), dp(6));
-        hud.setBackground(TvUi.shape(0xc421183f, dp(8), 0, 0));
+        hud.setBackground(SpaceTheme.shape(0xc421183f, dp(8), 0, 0));
         hud.setVisibility(View.GONE);
         FrameLayout.LayoutParams hudPosition = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         hudPosition.setMarginEnd(dp(tv ? 44 : 12));
@@ -917,7 +921,7 @@ public final class MainActivity extends Activity {
                 if (active != job || job.cancelled || surfaceStarted) return;
                 surfaceStarted = true;
                 Surface surface = holder.getSurface();
-                ENGINE.execute(() -> {
+                PLAYER.execute(() -> {
                     String error = "";
                     try {
                         if (!job.cancelled) nativePlay(index, surface, job, Build.VERSION.SDK_INT >= 29);
@@ -969,8 +973,9 @@ public final class MainActivity extends Activity {
         Job job = active;
         if (job == null || job.screen != Screen.PLAYER || job.cancelled) return;
         job.cancelled = true;
-        setStatus("Fermeture de la partie…");
-        if (!surfaceStarted) finishPlayer(job, "");
+        // The dashboard comes back at once; the native session sees the flag and
+        // releases the surface on its own thread.
+        finishPlayer(job, "");
     }
 
     private void finishPlayer(Job job, String error) {
@@ -990,7 +995,7 @@ public final class MainActivity extends Activity {
         holdWifi(false);
         getWindow().getDecorView().setSystemUiVisibility(0);
         if (!tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        showCatalog(error.isEmpty() ? "Partie fermée." : error);
+        showDashboard(error.isEmpty() ? "Partie fermée." : error);
     }
 
     // « Intervertir A/B » also applies to LunaONE's screens: A confirms and B
@@ -1011,7 +1016,8 @@ public final class MainActivity extends Activity {
     // L1 + L2 + R1 + R2 in the catalog opens the search with the system keyboard.
     private void catalogChord() {
         boolean all = chordL1 && chordR1 && chordL2 && chordR2;
-        if (all && !chordHeld && screen == Screen.CATALOG && active == null && nativeVirtualKeyboard()) showSearch();
+        if (all && !chordHeld && screen == Screen.DASHBOARD && active == null && loginSheet == null &&
+            nativeVirtualKeyboard()) showSearch();
         chordHeld = all || (chordHeld && (chordL1 || chordR1 || chordL2 || chordR2));
     }
 
@@ -1054,12 +1060,27 @@ public final class MainActivity extends Activity {
                 return true;
             }
         }
+        // A controller confirms or closes the sign-in sheet.
+        if (loginSheet != null) {
+            int key = event.getKeyCode();
+            if (event.getAction() == KeyEvent.ACTION_UP && key == KeyEvent.KEYCODE_BUTTON_A) {
+                View focused = getCurrentFocus();
+                if (focused != null && focused.performClick()) return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP && key == KeyEvent.KEYCODE_BUTTON_B) {
+                if (active == null) {
+                    closeLogin();
+                    showDashboard("");
+                }
+                return true;
+            }
+        }
         if (screen != Screen.PLAYER) event = swapFaceButtons(event);
         if (settingsScreen != null) {
             if (settingsScreen.getParent() == null) settingsScreen = null;
             else if (settingsScreen.handleKey(event)) return true;
         }
-        if (screen == Screen.CATALOG && event.getDevice() != null && isGamepad(event)) {
+        if (screen == Screen.DASHBOARD && event.getDevice() != null && isGamepad(event)) {
             controllerVendor = event.getDevice().getVendorId();
             boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
             switch (event.getKeyCode()) {
@@ -1108,7 +1129,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (screen == Screen.CATALOG && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
+        if (screen == Screen.DASHBOARD && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
             if (event.getDevice() != null) controllerVendor = event.getDevice().getVendorId();
             chordL2 = trigger(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE) >= 128;

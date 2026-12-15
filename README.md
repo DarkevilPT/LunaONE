@@ -2,7 +2,7 @@
   <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
 </p>
 
-<h1 align="center">LunaONE V1.7</h1>
+<h1 align="center">LunaONE V1.8</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.7" src="https://img.shields.io/badge/download-V1.7-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.8" src="https://img.shields.io/badge/download-V1.8-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -33,11 +33,11 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V1.7](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V1.8](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.7-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.8-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
@@ -46,6 +46,20 @@ Play the way you like:
 | Anbernic handhelds with KNULLI | `…-KNULLI-aarch64.zip`, see [docs/KNULLI.md](docs/KNULLI.md) |
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
+
+## New in V1.8
+
+Shortcuts for controllers and handhelds without sticks, as in NxNow, on every platform: Mac, Windows, Linux, FreeBSD, iPhone, iPad, Android, Google TV and Anbernic handhelds. Three new rows in **Settings › Controller › Buttons and sticks**, off by default; each works in game only, and **Select** pressed alone still reaches the game.
+
+- **Select + A / B / X / Y: the right stick.** Hold **Select** and press the top, bottom, left or right button: the right stick is pushed that way (the top button up, the bottom one down). Two buttons side by side make a diagonal. **Select** only has to be down when you press the button: it then stays the stick until you let it go. It moves the camera on a retro pad or an Anbernic handheld.
+- **Select + L1 / R1: L3 / R3.** Hold **Select** and press **L1** or **R1** to click the left or right stick.
+- **Select + D-pad: the D-pad.** While **D-pad as left stick** is on, hold **Select** and press the D-pad to send the real D-pad, for a menu or a map.
+
+**Select** is **View** on an Xbox controller, **Share** (**Create**) on PlayStation, **−** on Nintendo and **SELECT** on Anbernic handhelds. A quick press of **Select** alone goes to the game when it is let go; held longer than 0.4 seconds, or with another button, it goes as it is. **Select + Start** stays LunaONE's keyboard (held 5 seconds, leave the game), and **LB + RB + Select** its info.
+
+**Swap A/B and Swap X/Y in the menus too.** LunaONE's library and settings already followed **Swap A/B**; **Swap X/Y** now also swaps **Y** (search) and **X** (space) there, as in the purple keyboard.
+
+The same shortcuts arrive on Nintendo Switch and Switch 2 in [LunaNX 4.4.0](https://github.com/kazar-root/LunaNX/releases/tag/v4.4.0), with **−** as Select.
 
 ## New in V1.7
 

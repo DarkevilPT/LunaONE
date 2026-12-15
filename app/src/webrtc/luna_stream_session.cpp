@@ -440,12 +440,23 @@ void LunaStreamSession::UpdateGamepad()
 {
     // While the on-screen keyboard types, the controller stays out of the game;
     // View + Menu never reaches it.
+    const auto now = std::chrono::steady_clock::now();
     auto held = controller_pad_;
-    held.buttons = menu_pair_.Filter(held.buttons, std::chrono::steady_clock::now(), keyboard_capture_);
+    const auto paired = menu_pair_.Filter(held.buttons, now, keyboard_capture_);
+    // The Select combinations of the settings, for controllers without
+    // sticks: View as they let it through, Menu as the pair filter does.
+    const input::SelectComboOptions combo_options {preferences_.select_stick_clicks,
+                                                   preferences_.select_dpad && preferences_.dpad_as_stick,
+                                                   preferences_.select_face_stick};
+    const auto combos = select_combos_.Update(held, combo_options, now, input::FaceLayout::Xbox, keyboard_capture_);
+    held.buttons = combo_options.Any()
+                       ? static_cast<std::uint16_t>((combos.state.buttons & ~input::kStart) | (paired & input::kStart))
+                       : paired;
     if (keyboard_capture_) held = {};
-    const auto controller = input::ApplyControllerOptions(
-        held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick,
-               preferences_.stick_sensitivity});
+    auto controller = input::ApplyControllerOptions(
+        held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y,
+               preferences_.dpad_as_stick && !combos.dpad_buttons, preferences_.stick_sensitivity});
+    if (!keyboard_capture_) controller = input::PushRightStick(controller, combos.right_x, combos.right_y);
     // The keyboard and the mouse together make one more controller.
     auto keyboard = keyboard_pad_.State();
     // Steam, DS4Windows or a controller's keyboard mode can send the D-pad as
@@ -830,6 +841,9 @@ void LunaStreamSession::Run()
                             " swap_xy=" + (preferences_.swap_xy ? "1" : "0") +
                             " invert_left_y=" + (preferences_.invert_left_y ? "1" : "0") +
                             " dpad_as_stick=" + (preferences_.dpad_as_stick ? "1" : "0") +
+                            " select_stick_clicks=" + (preferences_.select_stick_clicks ? "1" : "0") +
+                            " select_dpad=" + (preferences_.select_dpad ? "1" : "0") +
+                            " select_face_stick=" + (preferences_.select_face_stick ? "1" : "0") +
                             " keyboard_mode=" + std::to_string(static_cast<int>(preferences_.keyboard_mode)));
         Report("Checking Luna launch eligibility");
         if (client_.IsPinChallengeRequired())
@@ -1037,7 +1051,7 @@ void LunaStreamSession::Stream(Connection& connection)
         {
             std::lock_guard lock(mutex_);
             // View or Menu waiting for the other, or a short tap ending.
-            if (menu_pair_.Waiting()) UpdateGamepad();
+            if (menu_pair_.Waiting() || select_combos_.Waiting()) UpdateGamepad();
             current = gamepad_;
         }
         const bool changed = current != previous;

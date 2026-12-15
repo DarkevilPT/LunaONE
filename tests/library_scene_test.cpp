@@ -171,7 +171,7 @@ int main()
     host.touch = false;
     for (int i = 0; i < 4; ++i) scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
     paints = scene.Draw(1280, 720);
-    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V1.7") &&
+    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V1.8") &&
            HasText(paints, "Projet non affilié à Amazon ni à Amazon Luna."));
     assert(scene.Escape() && !scene.SettingsOpen());
     // The text size setting: every text larger, and measured as drawn.

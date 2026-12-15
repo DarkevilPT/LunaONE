@@ -30,7 +30,7 @@ KNULLI from 2024 on is needed: the program asks for glibc 2.36 or later.
 | Game | SELECT + START pressed briefly: the on-screen keyboard |
 | Game | MENU, or SELECT + START held for 5 seconds: back to the library |
 
-The handheld has no sticks. **Settings › Controller › D-pad as left stick** makes the D-pad push the game's left stick, diagonals included.
+The handheld has no sticks. **Settings › Controller › D-pad as left stick** makes the D-pad push the game's left stick, diagonals included. Since V1.8, three more rows of **Settings › Controller** help in game, all off by default: **SELECT + A / B / X / Y** push the right stick toward the button's place (X up, B down, Y left, A right on the RG35XX Plus; two buttons side by side make a diagonal), **SELECT + L1 / R1** click the left or right stick (L3 / R3), and **SELECT + D-pad** sends the real D-pad while the D-pad is the left stick. SELECT alone still reaches the game; SELECT + START stays the keyboard, and L1 + R1 + SELECT the info.
 
 Since V1.6, the on-screen keyboard (SELECT + START since V1.7) is resized with L2 / R2 and faded with L1 / R1, each pressed alone (40 % to 100 % and 20 % to 100 %). The **@#&** key (or L3, on handhelds with sticks) shows the symbols, and SELECT closes it. **Settings › Controller** keeps its size, opacity and place.
 

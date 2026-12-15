@@ -8,6 +8,7 @@
 #include "input/keyboard_gamepad.hpp"
 #include "input/luna_input_encoder.hpp"
 #include "input/menu_pair_filter.hpp"
+#include "input/select_combos.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/luna_client.hpp"
@@ -158,6 +159,9 @@ class LunaStreamSession
     // View and Menu wait a moment for each other before reaching the game:
     // together, they are the keyboard's and the exit's (under mutex_).
     input::MenuPairFilter menu_pair_;
+    // Select + LB / RB, D-pad or A / B / X / Y, when the settings ask for
+    // them (under mutex_).
+    input::SelectCombos select_combos_;
     // The mouse beside the keyboard: its movements, added up, become the
     // right stick every few milliseconds; left click RT, right click LT.
     input::GamepadState mouse_pad_;

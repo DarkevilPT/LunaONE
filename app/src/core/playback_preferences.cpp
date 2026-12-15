@@ -299,6 +299,11 @@ PlaybackPreferences LoadPlaybackPreferences()
                                 extended.keyboard_x = x;
                                 extended.keyboard_y = y;
                             }
+                            // Then the Select combinations (off when absent).
+                            bool clicks = false, dpad_buttons = false, face_stick = false;
+                            if (file >> clicks) extended.select_stick_clicks = clicks;
+                            if (file >> dpad_buttons) extended.select_dpad = dpad_buttons;
+                            if (file >> face_stick) extended.select_face_stick = face_stick;
                         }
                         else
                         {
@@ -337,7 +342,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << ' '
              << static_cast<int>(settings.keyboard_mode) << ' ' << kVideoTuningDefaults << ' '
              << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << ' ' << settings.keyboard_size << ' '
-             << settings.keyboard_opacity << ' ' << settings.keyboard_x << ' ' << settings.keyboard_y << '\n';
+             << settings.keyboard_opacity << ' ' << settings.keyboard_x << ' ' << settings.keyboard_y << ' '
+             << settings.select_stick_clicks << ' ' << settings.select_dpad << ' ' << settings.select_face_stick << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -488,6 +494,17 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     toggle("Intervertir X/Y", &PlaybackPreferences::swap_xy, "Non", "Oui");
     toggle("Inverser l’axe Y du joystick gauche", &PlaybackPreferences::invert_left_y, "Non", "Oui");
     toggle("Croix directionnelle comme joystick gauche", &PlaybackPreferences::dpad_as_stick, "Non", "Oui");
+    // Select (View, Share, −) combinations for controllers without sticks.
+    toggle("Select + L1 / R1 : L3 / R3", &PlaybackPreferences::select_stick_clicks, "Non", "Oui");
+    choices.back().note = Tr("Pour une manette sans joysticks : en jeu, maintiens Select (View, Share, −) et appuie sur "
+                             "L1 ou R1 pour cliquer le joystick gauche ou droit. Select seul va toujours au jeu.");
+    toggle("Select + croix : croix directionnelle", &PlaybackPreferences::select_dpad, "Non", "Oui");
+    choices.back().note = Tr("Quand la croix sert de joystick gauche : en jeu, maintiens Select et appuie sur la croix "
+                             "pour envoyer la vraie croix directionnelle.");
+    toggle("Select + A/B/X/Y : joystick droit", &PlaybackPreferences::select_face_stick, "Non", "Oui");
+    choices.back().note = Tr("Pour une manette sans joystick droit : en jeu, maintiens Select et appuie sur le bouton du "
+                             "haut, du bas, de gauche ou de droite pour pousser le joystick droit dans ce sens. Deux "
+                             "boutons voisins font une diagonale.");
     numbers("Sensibilité des joysticks", &PlaybackPreferences::stick_sensitivity, Sensitivities, " %");
     choices.back().note = Tr("Moins de 100 % : plus lent et plus précis ; plus de 100 % : plus rapide.");
     group("Boutons et joysticks");

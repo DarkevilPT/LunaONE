@@ -66,6 +66,23 @@ int main()
     assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().dpad_as_stick);
     loaded.dpad_as_stick = false;
     assert(SavePlaybackPreferences(loaded) && !LoadPlaybackPreferences().dpad_as_stick);
+    // The Select combinations, off until chosen, each kept on its own.
+    assert(!LoadPlaybackPreferences().select_stick_clicks && !LoadPlaybackPreferences().select_dpad &&
+           !LoadPlaybackPreferences().select_face_stick);
+    loaded.select_stick_clicks = true;
+    loaded.select_face_stick = true;
+    assert(SavePlaybackPreferences(loaded));
+    {
+        const auto combos = LoadPlaybackPreferences();
+        assert(combos.select_stick_clicks && !combos.select_dpad && combos.select_face_stick &&
+               combos.keyboard_x == loaded.keyboard_x && combos.keyboard_y == loaded.keyboard_y);
+    }
+    loaded.select_stick_clicks = loaded.select_face_stick = false;
+    loaded.select_dpad = true;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().select_dpad &&
+           !LoadPlaybackPreferences().select_stick_clicks);
+    loaded.select_dpad = false;
+    assert(SavePlaybackPreferences(loaded) && !LoadPlaybackPreferences().select_dpad);
     // The « ABC » button of the on-screen controller, shown unless hidden.
     assert(LoadPlaybackPreferences().keyboard_button);
     loaded.keyboard_button = false;
@@ -113,7 +130,7 @@ int main()
         std::getline(in, first);
         std::getline(in, second);
         in.close();
-        const auto suffix = std::string(" 1 100 100 100 100 50 100");
+        const auto suffix = std::string(" 1 100 100 100 100 50 100 0 0 0");
         assert(second.size() > suffix.size() && second.ends_with(suffix));
         std::ofstream out(directory / "playback_preferences.txt");
         out << first << '\n' << second.substr(0, second.size() - suffix.size()) << '\n';
@@ -149,6 +166,24 @@ int main()
            loaded.keyboard_y == 35 && loaded.stick_sensitivity == 100);
     loaded.keyboard_size = 35;
     assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().keyboard_size == 60);
+    // A file from V1.7 (nothing after the keyboard's place): the Select
+    // combinations off, the rest kept.
+    {
+        std::ifstream in(directory / "playback_preferences.txt");
+        std::string first, second;
+        std::getline(in, first);
+        std::getline(in, second);
+        in.close();
+        const auto suffix = std::string(" 0 0 0");
+        assert(second.ends_with(" 60 40 0 35" + suffix));
+        std::ofstream out(directory / "playback_preferences.txt");
+        out << first << '\n' << second.substr(0, second.size() - suffix.size()) << '\n';
+    }
+    {
+        const auto older = LoadPlaybackPreferences();
+        assert(older.keyboard_size == 60 && older.keyboard_y == 35 && !older.select_stick_clicks &&
+               !older.select_dpad && !older.select_face_stick);
+    }
     // A file from V1.5 (nothing after the sensitivities): as it first was.
     {
         std::ifstream in(directory / "playback_preferences.txt");

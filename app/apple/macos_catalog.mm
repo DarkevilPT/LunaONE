@@ -3093,8 +3093,9 @@ struct SettingsCategory
     set(swapped ? pad.buttonB.isPressed : pad.buttonA.isPressed, kA);
     set(swapped ? pad.buttonA.isPressed : pad.buttonB.isPressed, kB);
     set(pad.buttonMenu.isPressed, kMenu);
-    set(pad.buttonY.isPressed, kY);
-    set(pad.buttonX.isPressed, kX);
+    // « Intervertir A/B » and « Intervertir X/Y » apply to the menus too.
+    set(preferences.swap_xy ? pad.buttonX.isPressed : pad.buttonY.isPressed, kY);
+    set(preferences.swap_xy ? pad.buttonY.isPressed : pad.buttonX.isPressed, kX);
     // Shoulders and triggers: L1 and R1 alone change the section when they
     // are released.
     const std::uint32_t shoulders = (full.buttons & lunanx::input::kLeftShoulder ? 1u : 0u) |

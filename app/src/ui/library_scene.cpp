@@ -1325,8 +1325,9 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
     set(pad.buttons & (swapped ? input::kB : input::kA), kA);
     set(pad.buttons & (swapped ? input::kA : input::kB), kB);
     set(pad.buttons & input::kStart, kMenu);
-    set(pad.buttons & input::kY, kY);
-    set(pad.buttons & input::kX, kX);
+    // « Intervertir A/B » and « Intervertir X/Y » apply to the menus too.
+    set(pad.buttons & (preferences.swap_xy ? input::kX : input::kY), kY);
+    set(pad.buttons & (preferences.swap_xy ? input::kY : input::kX), kX);
     // L1 and R1 alone change the section when released.
     const std::uint32_t shoulders = (pad.buttons & input::kLeftShoulder ? 1u : 0u) |
                                     (pad.buttons & input::kRightShoulder ? 2u : 0u) |

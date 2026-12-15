@@ -61,14 +61,31 @@ int main()
         assert(latency_only.size() == tuned.size() - 1 && latency_only.back().title == Tr("Mode faible latence") &&
                latency_only.back().group == Tr("Optimisation vidéo"));
         // Elsewhere, only the keyboard mode, the bitrate mode, the two
-        // sensitivities and the on-screen keyboard say what they do.
+        // sensitivities, the Select combinations and the on-screen keyboard
+        // say what they do.
         const auto plain = PlaybackChoices(PlaybackPreferences{});
-        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 7);
+        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 10);
         for (const auto& row : plain)
             assert(row.note.empty() || row.title == Tr("Clavier en jeu") || row.title == Tr("Mode de débit") ||
                    row.title == Tr("Sensibilité des joysticks") || row.title == Tr("Sensibilité de la souris") ||
                    row.title == Tr("Clavier virtuel") || row.title == Tr("Taille du clavier virtuel") ||
-                   row.title == Tr("Opacité du clavier virtuel"));
+                   row.title == Tr("Opacité du clavier virtuel") || row.title == Tr("Select + L1 / R1 : L3 / R3") ||
+                   row.title == Tr("Select + croix : croix directionnelle") ||
+                   row.title == Tr("Select + A/B/X/Y : joystick droit"));
+        // The Select combinations, in the controller's buttons, off at first.
+        for (const char* title : {"Select + L1 / R1 : L3 / R3", "Select + croix : croix directionnelle",
+                                  "Select + A/B/X/Y : joystick droit"})
+        {
+            const auto row = std::ranges::find_if(plain, [&](const auto& choice) { return choice.title == Tr(title); });
+            assert(row != plain.end() && row->section == PlaybackSection::Controller &&
+                   row->group == Tr("Boutons et joysticks") && row->selected == 0);
+        }
+        {
+            PlaybackPreferences combos;
+            for (const auto& row : plain)
+                if (row.title.starts_with("Select + ")) row.apply(combos, 1);
+            assert(combos.select_stick_clicks && combos.select_dpad && combos.select_face_stick);
+        }
         // The sensitivities: 25 to 200 %, 100 % at first, the mouse's only
         // with the keyboard and mouse in game.
         for (const char* title : {"Sensibilité des joysticks", "Sensibilité de la souris"})

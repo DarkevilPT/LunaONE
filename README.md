@@ -1,5 +1,5 @@
 <p align="center">
-  <img width="300" alt="LunaONE logo" src="docs/images/lunaone-logo.png" />
+  <img width="300" alt="LunaONE logo" src="app/resources/LunaONEIcon.png" />
 </p>
 
 <h1 align="center">LunaONE V2.0</h1>

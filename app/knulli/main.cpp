@@ -13,6 +13,7 @@
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "core/runtime_journal.hpp"
+#include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
 
 #include <SDL.h>
@@ -360,7 +361,7 @@ class Handheld final : public lunanx::ui::SceneHost
         if (const int index = lunaone::desktop::FindGamepad();
             index >= 0 && (controller_ = SDL_GameControllerOpen(index)))
         {
-            family_ = lunaone::desktop::ControllerFamilyOf(controller_);
+            family_ = lunaone::desktop::HandheldFamilyOf(controller_);
             leave_.Reset();
         }
     }
@@ -469,19 +470,16 @@ class Handheld final : public lunanx::ui::SceneHost
             std::shared_ptr<knulli::Bitmap> picture;
             try
             {
-                const auto host = address.substr(8, address.find('/', 8) - 8);
-                if (address.starts_with("https://") &&
-                    (host.ends_with(".media-amazon.com") || host.ends_with(".images-amazon.com")))
+                // From the disk cache on the SD card, or downloaded and kept there.
+                const auto bytes = lunanx::ui::ImageBytes(address);
+                if (!bytes.empty())
                 {
-                    const auto response = lunanx::HttpClient {}.Get(address, "LunaONE", {}, 3, 8);
-                    if (response.status_code == 200 && response.body.size() < 8 * 1024 * 1024)
-                    {
-                        auto bitmap = knulli::DecodeImage(response.body);
-                        // Large artwork is kept at most at the screen's size.
-                        if (bitmap.width > 1280)
-                            bitmap = knulli::Resize(bitmap, 1280, std::max(1, bitmap.height * 1280 / bitmap.width));
-                        if (bitmap.width > 0) picture = std::make_shared<knulli::Bitmap>(std::move(bitmap));
-                    }
+                    auto bitmap = knulli::DecodeImage(bytes);
+                    // Large artwork is kept at most at the screen's size.
+                    if (bitmap.width > 1280)
+                        bitmap = knulli::Resize(bitmap, 1280, std::max(1, bitmap.height * 1280 / bitmap.width));
+                    if (bitmap.width > 0) picture = std::make_shared<knulli::Bitmap>(std::move(bitmap));
+                    else lunanx::ui::ForgetImage(address);
                 }
             }
             catch (const std::exception&) {}

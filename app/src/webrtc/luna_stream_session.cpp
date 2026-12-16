@@ -408,11 +408,10 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
     // Once the game shows (its input channel open), not on the launch screen.
     if (preferences_.virtual_keyboard && input_open_.load())
     {
-        // The keyboard reads A/B and X/Y as the player set them.
+        // The keyboard reads A/B and X/Y by the letters on the pad.
         std::vector<ui::TypedKey> typed;
         const bool was_open = game_keyboard_.Open();
-        keyboard_capture_ = game_keyboard_.Update(
-            input::ApplyControllerOptions(state, {preferences_.swap_ab, preferences_.swap_xy}),
+        keyboard_capture_ = game_keyboard_.Update(input::ApplyControllerOptions(state, KeyboardButtons()),
             std::chrono::steady_clock::now(), typed);
         QueueTyped(typed);
         if (game_keyboard_.Open() != was_open)
@@ -447,7 +446,7 @@ void LunaStreamSession::UpdateGamepad()
     // sticks: View as they let it through, Menu as the pair filter does.
     const input::SelectComboOptions combo_options {preferences_.select_stick_clicks,
                                                    preferences_.select_dpad && preferences_.dpad_as_stick,
-                                                   preferences_.select_face_stick};
+                                                   preferences_.select_face_stick, preferences_.face_buttons_stick};
     const auto combos = select_combos_.Update(held, combo_options, now, input::FaceLayout::Xbox, keyboard_capture_);
     held.buttons = combo_options.Any()
                        ? static_cast<std::uint16_t>((combos.state.buttons & ~input::kStart) | (paired & input::kStart))
@@ -663,8 +662,8 @@ std::optional<ui::GameKeyboardView> LunaStreamSession::Keyboard() const
     std::lock_guard lock(mutex_);
     if (!game_keyboard_.Open())
         return std::nullopt;
-    return game_keyboard_.View(static_cast<input::ControllerFamily>(family_.load()), preferences_.swap_ab,
-                               preferences_.swap_xy);
+    const auto buttons = KeyboardButtons();
+    return game_keyboard_.View(static_cast<input::ControllerFamily>(family_.load()), buttons.swap_ab, buttons.swap_xy);
 }
 
 std::uint64_t LunaStreamSession::KeyboardRevision()
@@ -716,7 +715,7 @@ void LunaStreamSession::ToggleKeyboard()
     game_keyboard_.Toggle();
     std::vector<ui::TypedKey> typed;
     keyboard_capture_ = game_keyboard_.Update(
-        input::ApplyControllerOptions(controller_pad_, {preferences_.swap_ab, preferences_.swap_xy}),
+        input::ApplyControllerOptions(controller_pad_, KeyboardButtons()),
         std::chrono::steady_clock::now(), typed);
     QueueTyped(typed);
     const auto look = KeyboardChanged();
@@ -844,6 +843,7 @@ void LunaStreamSession::Run()
                             " select_stick_clicks=" + (preferences_.select_stick_clicks ? "1" : "0") +
                             " select_dpad=" + (preferences_.select_dpad ? "1" : "0") +
                             " select_face_stick=" + (preferences_.select_face_stick ? "1" : "0") +
+                            " face_buttons_stick=" + (preferences_.face_buttons_stick ? "1" : "0") +
                             " keyboard_mode=" + std::to_string(static_cast<int>(preferences_.keyboard_mode)));
         Report("Checking Luna launch eligibility");
         if (client_.IsPinChallengeRequired())

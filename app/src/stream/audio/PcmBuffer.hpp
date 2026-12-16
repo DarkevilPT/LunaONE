@@ -26,13 +26,34 @@ class PcmBuffer
         const auto queued = write - read_.load(std::memory_order_acquire);
         if (input.size() > samples_.size() - queued)
         {
+            // A long delivery stall followed by its burst fills the buffer.
+            // Dropping packet after packet clicked at every gap: ask playback
+            // to jump once to the newest audio, and join the next packet
+            // smoothly to the last one kept.
             dropped_.fetch_add(1, std::memory_order_relaxed);
+            catch_up_.store(true, std::memory_order_relaxed);
+            gap_ = true;
             return queued;
         }
         const auto offset = write % samples_.size();
         const auto first = std::min(input.size(), samples_.size() - offset);
         std::copy_n(input.data(), first, samples_.data() + offset);
         std::copy_n(input.data() + first, input.size() - first, samples_.data());
+        if (gap_)
+        {
+            // Not published yet: the playback thread cannot be reading it.
+            const auto frames = static_cast<int>(std::min<std::size_t>(input.size() / 2, 64));
+            for (int frame = 0; frame < frames; ++frame)
+                for (int channel = 0; channel < 2; ++channel)
+                {
+                    auto& sample = samples_[(offset + frame * 2 + channel) % samples_.size()];
+                    sample = static_cast<std::int16_t>(
+                        (last_written_[channel] * (frames - frame) + sample * frame) / frames);
+                }
+            gap_ = false;
+        }
+        if (input.size() >= 2)
+            last_written_ = {input[input.size() - 2], input.back()};
         written_.store(write + input.size(), std::memory_order_release);
         return queued + input.size();
     }
@@ -51,6 +72,9 @@ class PcmBuffer
             const auto resume = underruns_.load(std::memory_order_relaxed)
                 ? std::max<std::size_t>(target / 2, StereoSamples(10)) : target;
             playing_ = available >= std::max(resume, output.size());
+            // Back after silence: fade in rather than jump to the waveform,
+            // which clicks.
+            resuming_ = playing_ && underruns_.load(std::memory_order_relaxed) != 0;
         }
 
         // A burst released after a delivery stall is what carries playback
@@ -58,6 +82,15 @@ class PcmBuffer
         // into a trim followed by an underrun, so only trim latency that the
         // lowest level of the last second shows to be persistent.
         std::size_t skipped = 0;
+        if (playing_ && catch_up_.exchange(false, std::memory_order_relaxed) &&
+            available > output.size() + target)
+        {
+            skipped = (available - output.size() - target) & ~std::size_t{1};
+            read += skipped;
+            available -= skipped;
+            trimmed_frames_.fetch_add(static_cast<std::uint32_t>(skipped / 2), std::memory_order_relaxed);
+            ResetWindow();
+        }
         if (playing_)
         {
             low_water_ = std::min(low_water_, available);
@@ -69,10 +102,11 @@ class PcmBuffer
                     // Skip complete stereo frames on the consumer thread. Keep the
                     // old read cursor published until we have copied the output.
                     const auto keep = output.size() + target + StereoSamples(20);
-                    skipped = std::min(low_water_ - keep, available - output.size()) & ~std::size_t{1};
-                    read += skipped;
-                    available -= skipped;
-                    trimmed_frames_.fetch_add(static_cast<std::uint32_t>(skipped / 2), std::memory_order_relaxed);
+                    const auto trim = std::min(low_water_ - keep, available - output.size()) & ~std::size_t{1};
+                    read += trim;
+                    available -= trim;
+                    skipped += trim;
+                    trimmed_frames_.fetch_add(static_cast<std::uint32_t>(trim / 2), std::memory_order_relaxed);
                 }
                 ResetWindow();
             }
@@ -104,8 +138,9 @@ class PcmBuffer
         std::copy_n(samples_.data() + offset, first, output.data());
         std::copy_n(samples_.data(), count - first, output.data() + first);
         std::fill(output.begin() + count, output.end(), 0);
-        if (skipped)
+        if (skipped || resuming_)
             BlendStart(output.first(count));
+        resuming_ = false;
         if (underrun)
             FadeEnd(output.first(count));
         if (output.size() >= 2)
@@ -154,7 +189,14 @@ class PcmBuffer
     std::array<std::int16_t, 32768> samples_{};
     std::atomic<std::size_t> read_{0}, written_{0};
     std::atomic<std::uint32_t> underruns_{0}, dropped_{0}, trimmed_frames_{0};
+    // Set by the producer when the buffer overflowed.
+    std::atomic<bool> catch_up_{false};
+    // Producer side: a packet was dropped, and the last frame written.
+    bool gap_ = false;
+    std::array<std::int16_t, 2> last_written_{};
     std::size_t stable_samples_ = 0;
+    // Rendering the first samples after an underrun.
+    bool resuming_ = false;
     // Lowest level seen before a render, over the last second of playback.
     std::size_t low_water_ = std::numeric_limits<std::size_t>::max();
     std::size_t window_samples_ = 0;

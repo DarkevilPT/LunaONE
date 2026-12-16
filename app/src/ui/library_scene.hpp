@@ -50,8 +50,11 @@ struct Paint
     // around (82 %, 18 %), radius 45 % of the width, and #b06bff at 25 %
     // around (8 %, 92 %), radius 40 %. Path: `points` joined by straight
     // lines, filled with `color` when closed, its edge `stroke` wide in
-    // `stroke_color` (the on-screen keyboard's icons).
-    enum class Kind { Rect, Text, Image, Icon, Shade, Backdrop, Path } kind = Kind::Rect;
+    // `stroke_color` (the on-screen keyboard's icons). Space: the starfield
+    // over the whole drawing, shown only inside `box`: deep violet-black
+    // #0b0716 with ninety small white stars, nothing else. A platform without
+    // it shows the plain colour painted first.
+    enum class Kind { Rect, Text, Image, Icon, Shade, Backdrop, Path, Space } kind = Kind::Rect;
     Box box;
     // Rect fill, text colour or icon stroke, as 0xAARRGGBB.
     std::uint32_t color = 0;
@@ -122,6 +125,10 @@ class SceneHost
     // (the software decoder's on Windows, Linux, FreeBSD and KNULLI, a GPU
     // pass on iPhone and iPad).
     virtual bool LowLatencyChoice() { return true; }
+    // Settings › Video: the decoder (hardware or software) and the picture
+    // filter, where the player offers them (the Mac).
+    virtual bool DecoderChoice() { return false; }
+    virtual bool FilterChoice() { return false; }
     virtual bool DeblockingChoice() { return false; }
     // The interface larger on a small screen (an iPhone, a handheld): the
     // whole layout, as far as the screen's height allows, then the text.
@@ -133,12 +140,24 @@ class SceneHost
     virtual std::string OverlayShortcut(input::ControllerFamily family) { return input::OverlayChordName(family); }
     // The buttons for the on-screen keyboard, in game and in the library.
     virtual std::string KeyboardShortcut(input::ControllerFamily family) { return input::KeyboardChordName(family); }
+    // Settings › Full screen and its hint: a window that can leave full
+    // screen (not a phone, a tablet or Android TV).
+    virtual bool FullscreenChoice() { return !TouchScreen(); }
+    // The key that switches full screen, for the hints: ⌃⌘F on the Mac.
+    virtual std::string FullscreenKey() { return "F11"; }
     virtual bool Fullscreen() = 0;
     virtual void SetFullscreen(bool fullscreen) = 0;
     virtual void OpenUrl(const std::string& address) = 0;
     virtual void Quit() = 0;
+    // Android installs an update through its own installer: the host
+    // downloads the release's file and opens it.
+    virtual bool InstallsUpdates() { return false; }
+    virtual void InstallUpdate(const UpdateInfo&) {}
     // Clock, connection and battery for the header.
     virtual std::string SystemStatus() = 0;
+    // The device's country (ISO 3166, "FR"), to choose the account's country
+    // at first; empty when unknown.
+    virtual std::string DeviceCountry() { return {}; }
 };
 
 class LibraryScene
@@ -169,6 +188,9 @@ class LibraryScene
     void Click(float x, float y, int clicks);
     void PointerMoved();
     void Wheel(float dx, float dy);
+    // A finger let go while moving, in pixels a second: the wall of covers
+    // carries on and slows down.
+    void Fling(float dx, float dy);
     // The search field takes typed text.
     bool Typing() const;
     void TypeText(const std::string& text);
@@ -195,7 +217,7 @@ class LibraryScene
         std::function<void(int)> action;
     };
     // A row of the settings screen: 0 choice with a list of values, 1 switch,
-    // 2 action, 3 note, 4 sub-heading.
+    // 2 action, 3 note, 4 sub-heading, 5 picture (its address as the title).
     struct SettingsEntry
     {
         std::string title, value;
@@ -231,10 +253,21 @@ class LibraryScene
     void DrawLoading();
     void DrawLogin();
     void DrawLibrary();
-    void DrawNavigation(const std::string& icon, const std::string& text, bool selected, float x, float y, float w,
-                        int index, std::function<void()> action, const std::string& avatar);
+    void DrawHeader();
+    void DrawMarkets();
+    void MarketMove(Move move);
+    void HeaderDisc(float x, float y, float size, const std::string& icon, const std::string& picture, bool marked,
+                    int index, std::function<void()> action);
+    void DrawFooter();
+    void SpaceBackdrop(Box box);
+    // The wall of covers: its columns and cells for the width, its height.
+    void WallLayout();
+    float WallHeight() const;
+    // Where the wall of covers shows, between the header and the footer.
+    float WallTop() const { return portrait_ ? 204.f : 118.f; }
+    float WallBottom() const { return height_ - (portrait_ ? 176.f : 116.f); }
+    float WallView() const { return WallBottom() - WallTop(); }
     void DrawCovers();
-    void DrawDetails();
     void DrawPanel();
     // The purple keyboard of the games over the search, at its place, size
     // and opacity from the settings.
@@ -244,11 +277,14 @@ class LibraryScene
     void LoginButton(float y, const std::string& title, bool primary, std::function<void()> action, float x = 88,
                      float w = 480);
     std::string Hints() const;
+    // « Luna Standard », « Luna Premium » or what Luna calls the plan.
+    std::string PlanName() const;
     std::string Name(input::PadButton button) const;
+    // A/B and X/Y as LunaONE's screens read them: by the letters on the pad.
+    input::ControllerOptions MenuButtons(const PlaybackPreferences& preferences) const;
 
     // State changes.
     void Select(std::size_t index);
-    void TurnPage(int direction);
     void OpenSection(int section);
     void CoverClicked(std::size_t index, int clicks);
     void LibraryMove(Move move);
@@ -262,7 +298,7 @@ class LibraryScene
     void Typed(const std::vector<TypedKey>& typed);
     // Its size, opacity or place changed: kept in the settings.
     void KeepKeyboardLook();
-    void SetTrack(float offset, bool animated);
+    void SetTrack(float offset, bool animated, std::chrono::milliseconds length = std::chrono::milliseconds(250));
     float TrackOffset() const;
     void FollowSelection(bool immediate);
     void Used(InputDevice device);
@@ -303,6 +339,10 @@ class LibraryScene
     std::vector<Paint> paints_;
     std::vector<Hit> hits_;
     float scale_ = 1, width_ = 1280, offset_y_ = 0, pixel_width_ = 1280, pixel_height_ = 720;
+    // The layout's height: 720, or as tall as the screen held upright
+    // (portrait), where the header takes two rows and screens stack.
+    float height_ = 720;
+    bool portrait_ = false;
     // The text size setting: 1 to 1.3.
     // The text size setting, and what InterfaceScale() adds to the text when
     // the layout could not take it.
@@ -318,7 +358,7 @@ class LibraryScene
     std::string query_, market_ = "fr", message_, code_, code_address_;
     bool saved_ = false, busy_ = false, loading_ = false, simple_ = false;
     int section_ = 2;
-    std::size_t selected_ = 0, first_ = 0;
+    std::size_t selected_ = 0;
     std::thread worker_;
     std::atomic<bool> cancelled_ {false};
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
@@ -328,24 +368,29 @@ class LibraryScene
     Zone zone_ = kCovers;
     int top_index_ = 3, action_index_ = kPlay;
     std::size_t login_focus_ = 0, login_count_ = 0;
+    // Every country at once, to choose the account's.
+    bool markets_ = false;
+    std::size_t market_focus_ = 0;
+    int market_columns_ = 4;
     InputDevice device_ = InputDevice::Mouse;
 
-    // Animations.
-    float track_from_ = 0, track_to_ = 0, track_length_ = 0;
-    // How far the row has been pulled past its first or last cover: far
-    // enough turns to the previous or next ten games.
-    float overscroll_ = 0;
+    // The wall of covers: columns, cell size, and its scroll from the top.
+    int columns_ = 0;
+    float cell_w_ = 0, cover_h_ = 0, cell_h_ = 0, wall_gap_ = 22;
+    float track_from_ = 0, track_to_ = 0;
+    std::chrono::milliseconds track_ms_ {250};
     Clock::time_point track_started_ {};
-    std::size_t grown_ = 0, shrinking_ = SIZE_MAX;
-    Clock::time_point grow_started_ {};
-    std::string backdrop_shown_, backdrop_previous_, backdrop_wanted_;
-    Clock::time_point backdrop_due_ {}, fade_started_ {}, loading_since_ {};
+    // The selected cover grows; the one left shrinks back.
+    std::size_t shrinking_ = SIZE_MAX;
+    Clock::time_point grow_started_ {}, loading_since_ {};
 
     // Panel.
     bool panel_ = false;
     std::string panel_title_;
     std::vector<Row> rows_;
     int panel_focus_ = -1, panel_first_ = 0;
+    // The card's width: narrower for the account.
+    float panel_width_ = 640;
     std::function<void()> panel_back_;
     bool field_ = false, field_focused_ = false;
     std::string field_text_;
@@ -360,6 +405,8 @@ class LibraryScene
     bool settings_ = false;
     int settings_category_ = 0, settings_column_ = 0, settings_row_ = 0, settings_value_ = 0, settings_editing_ = -1,
         settings_first_ = 0;
+    // Scrolled by touch or wheel: the list no longer follows the focus.
+    bool settings_scrolled_ = false;
     // Pane entrance: 1 deeper, 2 back, 3 another category.
     int settings_motion_ = 0;
     Clock::time_point settings_motion_at_ {};

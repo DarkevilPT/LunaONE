@@ -1089,12 +1089,15 @@ class Player
                         PostMessageW(target, exit_requested, 0, 0);
                         break;
                     }
-                    // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui and B Non.
+                    // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui and B Non,
+                    // as printed on the pad.
                     if (launching_.load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
                     {
+                        const auto menu = MenuButtons();
+                        const auto read = lunanx::input::MenuPressed(static_cast<std::uint16_t>(pressed), menu);
                         if (box && box != target)
-                            PostMessageW(box, WM_COMMAND, (pressed & lunanx::input::kA) ? IDYES : IDNO, 0);
-                        else if (pressed & lunanx::input::kB)
+                            PostMessageW(box, WM_COMMAND, (read & lunanx::input::kA) ? IDYES : IDNO, 0);
+                        else if (read & lunanx::input::kB)
                             PostMessageW(target, confirm_cancel, 0, 0);
                     }
                     session_.SetGamepad(sent);
@@ -1125,15 +1128,25 @@ class Player
 
     // « Oui » leaves, « Non » (the default) stays on the launch screen. The
     // controller answers too: A Oui, B Non.
+    // A and B as LunaONE's own screens read them: by the letters on the pad.
+    lunanx::input::ControllerOptions MenuButtons() const
+    {
+        const auto preferences = lunanx::LoadPlaybackPreferences();
+        return lunanx::input::MenuButtons(family_.load() == lunanx::input::ControllerFamily::Nintendo,
+                                          preferences.swap_ab, preferences.swap_xy);
+    }
+
     void ConfirmCancel()
     {
         if (confirming_ || !launching_.load()) return;
         confirming_ = true;
+        using lunanx::input::PadButton;
+        const bool swapped = MenuButtons().swap_ab;
         const auto title = Wide(lunanx::Tr("Annuler le lancement du jeu"));
         const auto question = Wide(lunanx::Tr("Êtes-vous sûr ?") + "\n\n" +
                                    lunanx::TrFormat("{} : Oui    {} : Non",
-                                       {lunanx::input::PadButtonName(family_, lunanx::input::PadButton::A),
-                                        lunanx::input::PadButtonName(family_, lunanx::input::PadButton::B)}));
+                                       {lunanx::input::PadButtonName(family_, swapped ? PadButton::B : PadButton::A),
+                                        lunanx::input::PadButtonName(family_, swapped ? PadButton::A : PadButton::B)}));
         const int answer = MessageBoxW(window_, question.c_str(), title.c_str(), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
         confirming_ = false;
         if (answer == IDYES) Finish();

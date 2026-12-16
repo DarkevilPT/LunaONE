@@ -1,8 +1,8 @@
 <p align="center">
-  <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
+  <img width="300" alt="LunaONE logo" src="docs/images/lunaone-logo.png" />
 </p>
 
-<h1 align="center">LunaONE V1.8</h1>
+<h1 align="center">LunaONE V2.0</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.8" src="https://img.shields.io/badge/download-V1.8-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V2.0" src="https://img.shields.io/badge/download-V2.0-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -33,11 +33,11 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V1.8](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V2.0](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.8-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V2.0-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
@@ -46,6 +46,30 @@ Play the way you like:
 | Anbernic handhelds with KNULLI | `…-KNULLI-aarch64.zip`, see [docs/KNULLI.md](docs/KNULLI.md) |
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
+
+**Nintendo Switch and Switch 2** versions are available from the [LunaNX repository](https://github.com/kazar-root/LunaNX).
+
+## New in V2.0
+
+**A new look, the same on every platform**, from the design proposed by [DarkevilPT](https://github.com/DarkevilPT):
+
+<p align="center">
+  <img src="docs/images/v2-google-tv-library.jpg" width="92%" alt="The LunaONE V2.0 library on Google TV: the sections at the top, a wall of covers on a starry night sky, A Play, X Search and Y Settings at the bottom right">
+</p>
+
+- **One library for Mac, Windows, Linux, FreeBSD, iPhone, iPad, Android, Google TV and Anbernic handhelds.** The sections sit in a bar at the top (**LB / RB** to switch), search and settings beside them, then a wall of large covers on a starry night sky. At the bottom right, **Ⓐ Play · Ⓧ Search · Ⓨ Settings**, each one tapped or clicked too. No more lines of hints: the screen stays light.
+- **LunaONE branding** uses the purple artwork on launchers, the Google TV banner and the KNULLI Ports entry. The sign-in and loading screens use the dark V2.0 artwork.
+- **Buttons by their printed letter in the menus.** On a Nintendo controller or an Anbernic handheld, where A and B (and X and Y) sit the other way round from an Xbox or Luna controller, the button marked **A** now confirms and **B** goes back in LunaONE's menus and dialogs, without **Swap A/B**. In game, buttons still go by their place, as before.
+- **Settings in categories**: General, Controller, Advanced settings, Account and About. **Back** on a Google TV remote, or **Esc** on a keyboard, closes them.
+- **Controller without sticks** (**Settings › Controller**): **A/B/X/Y for right stick** makes the four buttons push the right stick toward their place (Select + a button sends the real button), next to **D-pad for left stick** and the Select combos of V1.8.
+- **A simpler sign-in**: on Mac, iPhone, iPad, Android and Google TV the account's country is chosen from the device's region, and all 14 countries show at once.
+- **Automatic video settings**: 1080p at 30 FPS, the most stable choice (720p at 30 FPS on small screens such as Anbernic handhelds). 60 FPS, 1440p and 2160p stay available in **Settings › Advanced settings**.
+- **Android and Google TV** now use the same library and settings as the other platforms. **Quit LunaONE** closes the app from **Settings › General**.
+- **Smoother sound after a Wi-Fi hiccup**: after a long stall, the sound goes straight back to live instead of crackling.
+
+The shortcuts of V1.x are unchanged: **View + Menu** for the purple keyboard (held 5 seconds, it leaves the game), **LB + RB + View** for the stream's info, and the Select combos below.
+
+Thank you to **DarkevilPT** for this design, proposed in [a fork of LunaONE](https://github.com/DarkevilPT/LunaONE), which pushed me to give LunaONE a new interface.
 
 ## New in V1.8
 
@@ -208,6 +232,6 @@ How it works, the source layout and build instructions are in [docs/DEVELOPMENT.
 
 LunaONE is created by **KazaR-RooT** and released under the [GPL-3.0](LICENSE). It grew out of **[LunaNX](https://github.com/kazar-root/LunaNX)**, the Amazon Luna client for the Nintendo Switch.
 
-Thanks to **Kronos256** for the idea of the **Video optimization** settings (deblocking filter and low latency mode), which greatly improve performance on some Anbernic handhelds, and for reporting the keyboard, mouse, Windows and bitrate issues fixed in V1.4. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
+Thanks to **DarkevilPT** for the design of V2.0, and to **Kronos256** for the idea of the **Video optimization** settings (deblocking filter and low latency mode), which greatly improve performance on some Anbernic handhelds, and for reporting the keyboard, mouse, Windows and bitrate issues fixed in V1.4. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
 
 <p align="center"><sub>LunaONE is not affiliated with, endorsed by or sponsored by Amazon or Amazon Luna.</sub></p>

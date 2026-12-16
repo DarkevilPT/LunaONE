@@ -13,7 +13,9 @@ namespace lunanx::input
 // - Select + LB / RB: L3 / R3, the stick clicks;
 // - Select + D-pad: the real D-pad, while the D-pad is the left stick;
 // - Select + A / B / X / Y: the right stick, each button pushing it toward
-//   its place on the controller; two buttons side by side make a diagonal.
+//   its place on the controller; two buttons side by side make a diagonal;
+// - or the other way round: A / B / X / Y are the right stick, and Select +
+//   A / B / X / Y the buttons themselves. This one wins over the one above.
 // A bumper, the D-pad or a face button pressed while Select is down keeps
 // its new job until it is let go, Select released or not.
 //
@@ -29,8 +31,10 @@ struct SelectComboOptions
     // Asked only while the D-pad is the left stick.
     bool dpad = false;
     bool face_stick = false;
+    // A / B / X / Y push the right stick; with Select they are the buttons.
+    bool face_buttons_stick = false;
 
-    constexpr bool Any() const { return stick_clicks || dpad || face_stick; }
+    constexpr bool Any() const { return stick_clicks || dpad || face_stick || face_buttons_stick; }
 };
 
 // What the A, B, X and Y masks of the state stand for. Xbox: places, A at the
@@ -94,21 +98,26 @@ class SelectCombos
         // Each bumper or face button pressed with Select keeps its new job
         // until it is let go.
         held_ &= buttons;
+        plain_ &= buttons;
         if (select)
         {
             if (options.stick_clicks) held_ |= newly & bumpers;
-            if (options.face_stick) held_ |= newly & face;
+            if (options.face_buttons_stick) plain_ |= newly & face;
+            else if (options.face_stick) held_ |= newly & face;
         }
         if (!(buttons & dpad)) dpad_raw_ = false;
         else if (select && (newly & dpad) && options.dpad) dpad_raw_ = true;
-        const bool combination = (held_ & newly) != 0 || (dpad_raw_ && (newly & dpad));
+        const bool combination = (held_ & newly) != 0 || (plain_ & newly) != 0 || (dpad_raw_ && (newly & dpad));
+        // The face buttons that push the right stick.
+        const auto stick = static_cast<std::uint16_t>(options.face_buttons_stick ? buttons & face & ~plain_
+                                                                                 : held_ & face);
 
         // Buttons that let a waiting Select through: any other button held for
         // the game (the triggers, a face button not pushing the stick, a stick
         // click, Guide), or a bumper or the D-pad newly pressed.
         const bool other = in.left_trigger >= 64 || in.right_trigger >= 64 ||
                            (buttons & (kLeftThumb | kRightThumb | kGuide)) ||
-                           (buttons & face & ~held_) || (newly & (bumpers | dpad));
+                           (buttons & face & ~stick) || (newly & (bumpers | dpad));
         auto& out = result.state.buttons;
         if (select)
         {
@@ -142,7 +151,6 @@ class SelectCombos
 
         if (held_ & kLeftShoulder) out = static_cast<std::uint16_t>((out & ~kLeftShoulder) | kLeftThumb);
         if (held_ & kRightShoulder) out = static_cast<std::uint16_t>((out & ~kRightShoulder) | kRightThumb);
-        const auto stick = static_cast<std::uint16_t>(held_ & face);
         out = static_cast<std::uint16_t>(out & ~stick);
         const bool nintendo = layout == FaceLayout::Nintendo;
         const bool up = stick & (nintendo ? kX : kY);
@@ -178,8 +186,10 @@ class SelectCombos
     };
 
     std::uint16_t was_ = 0;
-    // Bumpers and face buttons pressed with Select, until they are let go.
-    std::uint16_t held_ = 0;
+    // Bumpers and face buttons pressed with Select, until they are let go:
+    // given a new job, or, when the face buttons are the stick, kept as
+    // buttons (plain_).
+    std::uint16_t held_ = 0, plain_ = 0;
     bool dpad_raw_ = false;
     bool tapping_ = false;
     Phase phase_ = Phase::Idle;

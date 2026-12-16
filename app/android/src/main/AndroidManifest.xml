@@ -9,7 +9,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <application android:label="LunaONE" android:theme="@style/LunaTheme"
-        android:icon="@drawable/luna_icon" android:banner="@drawable/luna_tv_banner"
+        android:icon="@drawable/luna_launcher_icon" android:banner="@drawable/luna_tv_banner"
         android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:launchMode="singleTop"

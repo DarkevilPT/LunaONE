@@ -65,6 +65,19 @@ struct ControllerOptions
     int stick_percent = 100;
 };
 
+// LunaONE's own screens and keyboards follow the letters printed on the pad:
+// on one labelled B A Y X (Nintendo's, an Anbernic's), the button marked A
+// confirms and the one marked Y opens the settings, with no setting. The
+// swaps still turn them round for such a pad taken for an Xbox one; in a game
+// they apply as set.
+constexpr ControllerOptions MenuButtons(bool nintendo_labels, bool swap_ab, bool swap_xy)
+{
+    ControllerOptions options;
+    options.swap_ab = nintendo_labels || swap_ab;
+    options.swap_xy = nintendo_labels || swap_xy;
+    return options;
+}
+
 constexpr GamepadState ApplyControllerOptions(GamepadState state, ControllerOptions options)
 {
     const auto swap = [&state](std::uint16_t first, std::uint16_t second) {
@@ -105,6 +118,18 @@ constexpr GamepadState ApplyControllerOptions(GamepadState state, ControllerOpti
         }
     }
     return state;
+}
+
+// The buttons pressed, as LunaONE's own screens read them: by the letters on
+// the pad (MenuButtons), A confirming and B going back.
+constexpr std::uint16_t MenuPressed(std::uint16_t buttons, ControllerOptions menu)
+{
+    GamepadState state;
+    state.buttons = buttons;
+    ControllerOptions swaps;
+    swaps.swap_ab = menu.swap_ab;
+    swaps.swap_xy = menu.swap_xy;
+    return ApplyControllerOptions(state, swaps).buttons;
 }
 
 // Messages du data channel « inputChannel » (protobuf, relevé sur le client web) :

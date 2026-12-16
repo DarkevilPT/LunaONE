@@ -10,6 +10,7 @@
 #include "core/update_check.hpp"
 #include "core/runtime_journal.hpp"
 #include "luna/luna_client.hpp"
+#include "scene_bridge.hpp"
 #include "ui/device_qr.hpp"
 #include "ui/image_url_policy.hpp"
 #include "ui/library_sections.hpp"
@@ -421,9 +422,16 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeP
 {
     try
     {
-        RequireClient();
-        if (index < 0 || static_cast<std::size_t>(index) >= visible.size())
-            throw std::runtime_error("Ce jeu ne figure plus dans les résultats.");
+        // -1: the game the library screen opened (scene_bridge.cpp).
+        const LunaClient* scene_client = nullptr;
+        Game scene_game;
+        const bool from_scene = index < 0 && SceneGame(scene_client, scene_game);
+        if (!from_scene)
+        {
+            RequireClient();
+            if (index < 0 || static_cast<std::size_t>(index) >= visible.size())
+                throw std::runtime_error("Ce jeu ne figure plus dans les résultats.");
+        }
         Job job(env, listener);
         if (job.Cancelled())
             return;
@@ -459,7 +467,7 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeP
             bool on;
             ~Resume() { if (on) StartExploring(env); }
         } after{env, resume};
-        Play(*client, visible[index], window.get(), settings, decoder, [&] { return job.Cancelled(); },
+        Play(from_scene ? *scene_client : *client, from_scene ? scene_game : visible[index], window.get(), settings, decoder, [&] { return job.Cancelled(); },
              [&](const auto& message) { job.Status(message); }, [&](const auto& message) { job.Metrics(message); });
     }
     catch (const std::exception& error) { Throw(env, error); }
@@ -621,6 +629,16 @@ namespace
 // The last check's result, which the install button downloads.
 std::mutex update_mutex;
 lunanx::UpdateInfo last_update;
+}
+
+namespace lunaone::android
+{
+// The update the library found, which nativeDownloadUpdate then downloads.
+void RememberUpdate(lunanx::UpdateInfo update)
+{
+    std::lock_guard lock(update_mutex);
+    last_update = std::move(update);
+}
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_app_lunacore_android_MainActivity_nativeCheckUpdates(

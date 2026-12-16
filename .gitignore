@@ -1,6 +1,7 @@
 # Build trees and packages
 /build/
 /out/
+/switch/
 *.nosync/
 /CMakeUserPresets.json
 

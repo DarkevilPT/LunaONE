@@ -11,7 +11,9 @@
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/amazon_auth.hpp"
+#include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
+#include "ui/space_stars.hpp"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -580,6 +582,30 @@ class Desktop final : public lunanx::ui::SceneHost
             target_->FillRectangle(rect, gradient.Get());
             break;
         }
+        case Paint::Kind::Space:
+        {
+            // The starfield, shown only inside the box.
+            const auto size = target_->GetSize();
+            if (size.width != stars_width_ || size.height != stars_height_)
+            {
+                stars_ = lunanx::ui::SpaceStars(size.width, size.height);
+                stars_width_ = size.width;
+                stars_height_ = size.height;
+            }
+            target_->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
+            brush->SetColor(Color(lunanx::ui::kSpaceSky));
+            target_->FillRectangle(rect, brush);
+            for (const auto& star : stars_)
+            {
+                if (star.x + star.radius < rect.left || star.x - star.radius > rect.right ||
+                    star.y + star.radius < rect.top || star.y - star.radius > rect.bottom)
+                    continue;
+                brush->SetColor(Color(star.color));
+                target_->FillEllipse({{star.x, star.y}, star.radius, star.radius}, brush);
+            }
+            target_->PopAxisAlignedClip();
+            break;
+        }
         case Paint::Kind::Backdrop:
         {
             // The sign-in screen: the logo's violet deepening to night blue, with two glows.
@@ -659,21 +685,23 @@ class Desktop final : public lunanx::ui::SceneHost
         }
         else
         {
-            const auto host = address.substr(8, address.find('/', 8) - 8);
-            if (!address.starts_with("https://") ||
-                !(host.ends_with(".media-amazon.com") || host.ends_with(".images-amazon.com")))
-                return {};
-            const auto response = lunanx::HttpClient {}.Get(address, "LunaONE", {}, 3, 8);
-            if (response.status_code != 200 || response.body.empty() || response.body.size() > 8 * 1024 * 1024) return {};
+            // From the disk cache, or downloaded and kept there.
+            const auto bytes = lunanx::ui::ImageBytes(address);
+            if (bytes.empty()) return {};
             ComPtr<IWICStream> stream;
             if (FAILED(wic_->CreateStream(stream.GetAddressOf())) ||
-                FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(const_cast<char*>(response.body.data())),
-                                                    static_cast<DWORD>(response.body.size()))) ||
+                FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(const_cast<char*>(bytes.data())),
+                                                    static_cast<DWORD>(bytes.size()))) ||
                 FAILED(wic_->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad,
                                                      decoder.GetAddressOf())))
+            {
+                lunanx::ui::ForgetImage(address);
                 return {};
-            // The stream reads the response: decode fully before it goes away.
-            return Convert(decoder.Get());
+            }
+            // The stream reads the bytes: decode fully before they go away.
+            auto picture = Convert(decoder.Get());
+            if (!picture) lunanx::ui::ForgetImage(address);
+            return picture;
         }
         return Convert(decoder.Get());
     }
@@ -703,6 +731,9 @@ class Desktop final : public lunanx::ui::SceneHost
     std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats_;
     std::map<std::string, ComPtr<IWICBitmap>> decoded_;
     std::map<std::string, ComPtr<ID2D1Bitmap>> bitmaps_;
+    // The starfield for the current size.
+    std::vector<lunanx::ui::Star> stars_;
+    float stars_width_ = 0, stars_height_ = 0;
     std::set<std::string> requested_;
     std::deque<std::string> queue_;
     std::mutex images_mutex_;

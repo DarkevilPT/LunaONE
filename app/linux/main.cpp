@@ -11,7 +11,9 @@
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "input/controller_labels.hpp"
+#include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
+#include "ui/space_stars.hpp"
 
 #include <SDL.h>
 #include <gtk/gtk.h>
@@ -19,6 +21,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstdio>
 #include <ctime>
 #include <deque>
 #include <filesystem>
@@ -116,7 +119,8 @@ class Desktop final : public lunanx::ui::SceneHost
         gtk_window_set_title(GTK_WINDOW(window_), "LunaONE");
         gtk_window_set_default_size(GTK_WINDOW(window_), 1280, 720);
         gtk_window_set_icon_name(GTK_WINDOW(window_), "lunaone");
-        gtk_window_set_icon_from_file(GTK_WINDOW(window_), LogoPath().c_str(), nullptr);
+        gtk_window_set_icon_from_file(GTK_WINDOW(window_), LogoPath().replace_filename("LunaONEIcon.png").c_str(),
+                                      nullptr);
         g_signal_connect(window_, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
         area_ = gtk_drawing_area_new();
         gtk_widget_set_can_focus(area_, TRUE);
@@ -283,6 +287,18 @@ class Desktop final : public lunanx::ui::SceneHost
     // Renders the scene into a PNG without a window, to check the layout.
     void Snapshot(const std::string& path, int seconds)
     {
+        // LUNAONE_SNAPSHOT_SIZE=1024x768 renders another shape: tablet, phone.
+        int shot_width = 1280, shot_height = 720;
+        if (const char* size = std::getenv("LUNAONE_SNAPSHOT_SIZE"))
+        {
+            int width = 0, height = 0;
+            if (std::sscanf(size, "%dx%d", &width, &height) == 2 && width > 0 && height > 0)
+            {
+                shot_width = width;
+                shot_height = height;
+            }
+        }
+        if (const char* language = std::getenv("LUNAONE_SNAPSHOT_LANGUAGE")) lunanx::SetUiLanguage(language);
         auto loop = g_main_loop_new(nullptr, FALSE);
         images_ = std::thread([this] { LoadImages(); });
         scene_.Start();
@@ -302,6 +318,9 @@ class Desktop final : public lunanx::ui::SceneHost
                 game.image_landscape = "https://m.media-amazon.com/images/I/D1p70L4uifL.png";
                 game.publisher = "Publisher";
                 game.genres = {"Action", "Aventure"};
+                game.description = "Jump into the arena, grab the ball and lead your team to a last-second "
+                                   "victory. A fast arcade season with ranked matches, local play and a new "
+                                   "stadium every week.";
                 games.push_back(std::move(game));
             }
             scene_.ShowGames(std::make_shared<lunanx::luna::LunaClient>(lunanx::luna::CookieJar {}), std::move(games));
@@ -311,7 +330,8 @@ class Desktop final : public lunanx::ui::SceneHost
         {
             using lunanx::ui::Move;
             const std::map<std::string, Move> names {{"up", Move::Up}, {"down", Move::Down}, {"left", Move::Left},
-                {"right", Move::Right}, {"enter", Move::Activate}, {"back", Move::Back}, {"menu", Move::Menu}};
+                {"right", Move::Right}, {"enter", Move::Activate}, {"back", Move::Back}, {"menu", Move::Menu},
+                {"search", Move::Search}, {"next", Move::NextSection}, {"previous", Move::PreviousSection}};
             std::string list = keys;
             for (std::size_t start = 0; start <= list.size();)
             {
@@ -326,22 +346,24 @@ class Desktop final : public lunanx::ui::SceneHost
             Desktop* self;
             std::string path;
             GMainLoop* loop;
-        } shot{this, path, loop};
+            int width, height;
+        } shot{this, path, loop, shot_width, shot_height};
         // A frame every half second, as a window would draw, so that the
         // artwork is requested and the backdrop fades in.
         g_timeout_add(500, +[](gpointer data) -> gboolean {
-            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1280, 720);
+            auto& shot = *static_cast<Shot*>(data);
+            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, shot.width, shot.height);
             auto cr = cairo_create(surface);
-            static_cast<Desktop*>(data)->Paint(cr, 1280, 720);
+            shot.self->Paint(cr, shot.width, shot.height);
             cairo_destroy(cr);
             cairo_surface_destroy(surface);
             return G_SOURCE_CONTINUE;
-        }, this);
+        }, &shot);
         g_timeout_add_seconds(seconds, +[](gpointer data) -> gboolean {
             auto& shot = *static_cast<Shot*>(data);
-            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1280, 720);
+            auto surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, shot.width, shot.height);
             auto cr = cairo_create(surface);
-            shot.self->Paint(cr, 1280, 720);
+            shot.self->Paint(cr, shot.width, shot.height);
             cairo_destroy(cr);
             cairo_surface_write_to_png(surface, shot.path.c_str());
             cairo_surface_destroy(surface);
@@ -501,6 +523,30 @@ class Desktop final : public lunanx::ui::SceneHost
                 cairo_pattern_destroy(gradient);
                 break;
             }
+            case Paint::Kind::Space:
+            {
+                // The starfield, shown only inside the box.
+                if (width != stars_width_ || height != stars_height_)
+                {
+                    stars_ = lunanx::ui::SpaceStars(static_cast<float>(width), static_cast<float>(height));
+                    stars_width_ = width;
+                    stars_height_ = height;
+                }
+                cairo_save(cr);
+                cairo_rectangle(cr, box.x, box.y, box.w, box.h);
+                cairo_clip(cr);
+                Color(cr, lunanx::ui::kSpaceSky, 1);
+                cairo_paint(cr);
+                for (const auto& star : stars_)
+                {
+                    cairo_new_sub_path(cr);
+                    cairo_arc(cr, star.x, star.y, star.radius, 0, 2 * 3.14159265358979);
+                    Color(cr, star.color, 1);
+                    cairo_fill(cr);
+                }
+                cairo_restore(cr);
+                break;
+            }
             case Paint::Kind::Backdrop:
             {
                 // The sign-in screen: the logo's violet deepening to night blue, with two glows.
@@ -647,20 +693,17 @@ class Desktop final : public lunanx::ui::SceneHost
             Pic picture;
             try
             {
-                const auto host = address.substr(8, address.find('/', 8) - 8);
-                if (address.starts_with("https://") &&
-                    (host.ends_with(".media-amazon.com") || host.ends_with(".images-amazon.com")))
+                // From the disk cache, or downloaded and kept there.
+                const auto bytes = lunanx::ui::ImageBytes(address);
+                if (!bytes.empty())
                 {
-                    const auto response = lunanx::HttpClient{}.Get(address, "LunaONE", {}, 3, 8);
-                    if (response.status_code == 200 && response.body.size() < 8 * 1024 * 1024)
-                    {
-                        std::unique_ptr<GdkPixbufLoader, decltype(&g_object_unref)> loader(gdk_pixbuf_loader_new(), &g_object_unref);
-                        if (gdk_pixbuf_loader_write(loader.get(), reinterpret_cast<const guchar*>(response.body.data()),
-                                                    response.body.size(), nullptr) &&
-                            gdk_pixbuf_loader_close(loader.get(), nullptr))
-                            if (auto bitmap = gdk_pixbuf_loader_get_pixbuf(loader.get()))
-                                picture = Pic(GDK_PIXBUF(g_object_ref(bitmap)), g_object_unref);
-                    }
+                    std::unique_ptr<GdkPixbufLoader, decltype(&g_object_unref)> loader(gdk_pixbuf_loader_new(), &g_object_unref);
+                    if (gdk_pixbuf_loader_write(loader.get(), reinterpret_cast<const guchar*>(bytes.data()), bytes.size(),
+                                                nullptr) &&
+                        gdk_pixbuf_loader_close(loader.get(), nullptr))
+                        if (auto bitmap = gdk_pixbuf_loader_get_pixbuf(loader.get()))
+                            picture = Pic(GDK_PIXBUF(g_object_ref(bitmap)), g_object_unref);
+                    if (!picture) lunanx::ui::ForgetImage(address);
                 }
             }
             catch (const std::exception&) {}
@@ -680,6 +723,9 @@ class Desktop final : public lunanx::ui::SceneHost
     lunanx::input::ControllerFamily family_ = lunanx::input::ControllerFamily::Xbox;
     std::chrono::steady_clock::time_point next_clock_ {};
     std::map<std::string, Pic> images_cache_;
+    // The starfield for the current size.
+    std::vector<lunanx::ui::Star> stars_;
+    int stars_width_ = 0, stars_height_ = 0;
     std::set<std::string> requested_;
     std::deque<std::string> queue_;
     std::mutex images_mutex_;

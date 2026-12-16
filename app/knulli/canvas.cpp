@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "canvas.hpp"
+#include "ui/space_stars.hpp"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
@@ -707,6 +708,24 @@ void Render(Canvas& canvas, Fonts& fonts, const std::vector<Paint>& paints,
         case Paint::Kind::Backdrop:
             canvas.Backdrop(box);
             break;
+        case Paint::Kind::Space:
+        {
+            // The starfield, shown only inside the box.
+            static std::vector<lunanx::ui::Star> stars;
+            static int stars_width = 0, stars_height = 0;
+            if (canvas.Width() != stars_width || canvas.Height() != stars_height)
+            {
+                stars = lunanx::ui::SpaceStars(static_cast<float>(canvas.Width()), static_cast<float>(canvas.Height()));
+                stars_width = canvas.Width();
+                stars_height = canvas.Height();
+            }
+            canvas.FillRoundRect(box, 0, lunanx::ui::kSpaceSky);
+            for (const auto& star : stars)
+                if (star.x >= box.x && star.x < box.x + box.w && star.y >= box.y && star.y < box.y + box.h)
+                    canvas.FillRoundRect({star.x - star.radius, star.y - star.radius, 2 * star.radius, 2 * star.radius},
+                                         star.radius, star.color);
+            break;
+        }
         }
     }
 }

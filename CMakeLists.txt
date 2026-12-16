@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LunaONE VERSION 1.8 LANGUAGES C CXX)
+project(LunaONE VERSION 2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -152,6 +152,7 @@ add_library(lunaone_core STATIC
     app/src/luna/luna_sdp.cpp
     app/src/luna/recent_games.cpp
     app/src/ui/device_qr.cpp
+    app/src/ui/image_cache.cpp
     app/src/ui/library_scene.cpp
     app/src/ui/library_sections.cpp
     app/src/ui/virtual_keyboard.cpp
@@ -254,7 +255,8 @@ if(LUNACORE_BUILD_ANDROID_APP)
         app/android/src/main/cpp/native_bridge.cpp
         app/android/src/main/cpp/player.cpp
         app/android/src/main/cpp/touch_bridge.cpp
-        app/android/src/main/cpp/game_keyboard_bridge.cpp)
+        app/android/src/main/cpp/game_keyboard_bridge.cpp
+        app/android/src/main/cpp/scene_bridge.cpp)
     target_link_libraries(lunaone_android PRIVATE LunaONE::Stream opus android mediandk aaudio)
 endif()
 
@@ -265,7 +267,8 @@ if(lunaone_gtk_target)
     set_target_properties(${lunaone_gtk_target} PROPERTIES OUTPUT_NAME LunaONE)
     target_link_libraries(${lunaone_gtk_target} PRIVATE LunaONE::Stream opus CURL::libcurl PkgConfig::LUNAONE_GTK)
     add_custom_command(TARGET ${lunaone_gtk_target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/app/resources/LunaONE.png" "$<TARGET_FILE_DIR:${lunaone_gtk_target}>/LunaONE.png")
+        "${CMAKE_CURRENT_SOURCE_DIR}/app/resources/LunaONE.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/app/resources/LunaONEIcon.png" "$<TARGET_FILE_DIR:${lunaone_gtk_target}>")
 endif()
 
 if(LUNACORE_BUILD_KNULLI_APP)
@@ -287,7 +290,8 @@ if(LUNACORE_BUILD_FREEBSD_APP)
     if(LUNACORE_BUILD_CLI)
         install(TARGETS lunaone RUNTIME DESTINATION . COMPONENT LunaONE)
     endif()
-    install(FILES app/resources/LunaONE.png LICENSE NOTICE THIRD_PARTY_NOTICES.md DESTINATION . COMPONENT LunaONE)
+    install(FILES app/resources/LunaONE.png app/resources/LunaONEIcon.png LICENSE NOTICE THIRD_PARTY_NOTICES.md
+        DESTINATION . COMPONENT LunaONE)
     install(DIRECTORY licenses DESTINATION . COMPONENT LunaONE)
     set(CPACK_GENERATOR TGZ)
     set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};LunaONE;/")
@@ -343,9 +347,10 @@ if(LUNACORE_BUILD_MACOS_PLAYER)
     endif()
     set_property(TARGET lunaone APPEND PROPERTY LINK_DEPENDS "${player_info}")
     add_custom_command(TARGET lunaone POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/app/resources/LunaONE.png" "$<TARGET_FILE_DIR:lunaone>/LunaONE.png")
-    add_executable(lunaone_macos MACOSX_BUNDLE app/apple/macos_catalog.mm app/resources/LunaONE.icns)
-    set_source_files_properties(app/resources/LunaONE.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+        "${CMAKE_CURRENT_SOURCE_DIR}/app/resources/LunaONE.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/app/resources/LunaONEIcon.png" "$<TARGET_FILE_DIR:lunaone>")
+    add_executable(lunaone_macos MACOSX_BUNDLE app/apple/macos_scene.mm app/resources/LunaONE.icns app/resources/LunaONE.png)
+    set_source_files_properties(app/resources/LunaONE.icns app/resources/LunaONE.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(lunaone_macos PROPERTIES
         OUTPUT_NAME LunaONE
         MACOSX_BUNDLE_GUI_IDENTIFIER app.lunaone.macos
@@ -369,14 +374,16 @@ if(LUNACORE_BUILD_IPADOS_APP)
         app/ipados/touch_gamepad_view.mm
         app/ipados/watch_mirror.mm
         app/ipados/Assets.xcassets
-        app/resources/LunaONE.png)
-    set_source_files_properties(app/ipados/Assets.xcassets app/resources/LunaONE.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+        app/resources/LunaONE.png
+        app/resources/LunaONEMark.png)
+    set_source_files_properties(app/ipados/Assets.xcassets app/resources/LunaONE.png app/resources/LunaONEMark.png
+        PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(LunaONE-iOS PROPERTIES
         OUTPUT_NAME "LunaONE"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/ipados/Info.plist.in"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${LUNACORE_IPADOS_BUNDLE_ID}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_BUNDLE_VERSION "21"
+        MACOSX_BUNDLE_BUNDLE_VERSION "23"
         XCODE_GENERATE_SCHEME ON
         XCODE_SCHEME_LAUNCH_CONFIGURATION RelWithDebInfo
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"

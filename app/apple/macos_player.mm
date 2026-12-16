@@ -60,6 +60,14 @@ namespace
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
+// A and B as LunaONE's own screens read them: by the letters on the pad.
+lunanx::input::ControllerOptions MenuButtonsOf(GCController* pad)
+{
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    return lunanx::input::MenuButtons(ControllerFamilyOf(pad) == lunanx::input::ControllerFamily::Nintendo,
+                                      preferences.swap_ab, preferences.swap_xy);
+}
+
 std::uint64_t ResidentBytes()
 {
     mach_task_basic_info_data_t info {};
@@ -167,7 +175,10 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
     {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        auto iconURL = [NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"LunaONE.png"];
+        const auto executableFolder = NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent;
+        const auto iconURL = [executableFolder URLByAppendingPathComponent:@"LunaONEIcon.png"];
+        const auto logoURL = [NSBundle.mainBundle URLForResource:@"LunaONE" withExtension:@"png"] ?:
+                             [executableFolder URLByAppendingPathComponent:@"LunaONE.png"];
         if (auto icon = [[NSImage alloc] initWithContentsOfURL:iconURL])
             NSApp.applicationIconImage = icon;
         const auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable;
@@ -230,7 +241,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             [launchBackground.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor]
         ]];
         auto launchLogo = [[NSImageView alloc] init];
-        launchLogo.image = NSApp.applicationIconImage;
+        launchLogo.image = [[NSImage alloc] initWithContentsOfURL:logoURL];
         launchLogo.translatesAutoresizingMaskIntoConstraints = NO;
         auto cover = [[NSImageView alloc] init];
         cover.imageScaling = NSImageScaleProportionallyUpOrDown;
@@ -297,9 +308,11 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             if (GCController* pad = ActiveGamepad())
             {
                 const auto family = ControllerFamilyOf(pad);
+                using lunanx::input::PadButton;
+                const bool swapped = MenuButtonsOf(pad).swap_ab;
                 question += "\n\n" + lunanx::TrFormat("{} : Oui    {} : Non",
-                    {lunanx::input::PadButtonName(family, lunanx::input::PadButton::A),
-                     lunanx::input::PadButtonName(family, lunanx::input::PadButton::B)});
+                    {lunanx::input::PadButtonName(family, swapped ? PadButton::B : PadButton::A),
+                     lunanx::input::PadButtonName(family, swapped ? PadButton::A : PadButton::B)});
             }
             confirm.informativeText = [NSString stringWithUTF8String:question.c_str()] ?: @"";
             [confirm addButtonWithTitle:[NSString stringWithUTF8String:lunanx::Tr("Non").c_str()] ?: @"Non"];
@@ -410,7 +423,8 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui and B Non.
             if (launching->load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
             {
-                const bool yes = pressed & lunanx::input::kA;
+                const bool yes = lunanx::input::MenuPressed(static_cast<std::uint16_t>(pressed),
+                                                            MenuButtonsOf(ActiveGamepad())) & lunanx::input::kA;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (NSWindow* sheet = window.attachedSheet)
                         [window endSheet:sheet returnCode:yes ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn];

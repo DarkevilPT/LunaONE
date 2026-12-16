@@ -56,6 +56,19 @@ inline lunanx::input::ControllerFamily ControllerFamilyOf(SDL_GameController* co
     return lunanx::input::ControllerFamilyFromVendor(SDL_GameControllerGetVendor(controller));
 }
 
+// KNULLI's handhelds (Anbernic, Powkiddy, TrimUI…) print B A Y X like
+// Nintendo's pads, A on the right: their built-in controls, on the host bus,
+// read as Nintendo's. SDL names their buttons by place, as Xbox's.
+inline lunanx::input::ControllerFamily HandheldFamilyOf(SDL_GameController* controller)
+{
+    const auto family = ControllerFamilyOf(controller);
+    if (!controller || family != lunanx::input::ControllerFamily::Xbox) return family;
+    const auto guid = SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(controller));
+    const int bus = guid.data[0] | (guid.data[1] << 8);
+    constexpr int kHostBus = 0x19;
+    return bus == kHostBus ? lunanx::input::ControllerFamily::Nintendo : family;
+}
+
 // A pad SDL has no mapping for (a cheap USB retro pad, DirectInput or generic
 // HID): its buttons as numbered on a PC, 1 top, 2 right, 3 bottom, 4 left,
 // 5 / 6 L1 / R1, 7 / 8 L2 / R2, 9 Select, 10 Start, 11 / 12 L3 / R3, and its

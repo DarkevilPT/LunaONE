@@ -521,6 +521,26 @@ int main()
         for (const char* label : {"A", "B", "X", "Y"})
             assert(std::abs(Labelled(reread, label).x - Labelled(legacy, label).x) < 0.5f &&
                    std::abs(Labelled(reread, label).y - Labelled(legacy, label).y) < 0.5f && Labelled(reread, label).masked);
+
+        // Before V2.0 View and Menu moved and grew together, as "menu": each
+        // keeps its place and size in the pair, then is a part of its own.
+        TouchGamepad pair;
+        pair.LoadLayout("w-menu=4867,9179,111;hide=menu");
+        pair.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        pair.StartEditing();
+        const auto view = Labelled(pair, "<"), menu = Labelled(pair, ">");
+        assert(std::abs(view.w - Labelled(usual, "<").w * 1.11f) < 0.01f && view.masked && menu.masked);
+        assert(std::abs((menu.x - view.x) - (Labelled(usual, ">").x - Labelled(usual, "<").x) * 1.11f) < 0.5f);
+        const auto split = pair.SaveLayout();
+        assert(split.find("w-menu") == std::string::npos && split.find("w-view=") != std::string::npos &&
+               split.find("w-start=") != std::string::npos && split.ends_with("hide=view,start"));
+        // Resizing View leaves Menu as it was.
+        TouchGamepad alone;
+        alone.LoadLayout(split + ";w-view=4000,9000,160");
+        alone.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        alone.StartEditing();
+        assert(std::abs(Labelled(alone, "<").w - Labelled(usual, "<").w * 1.6f) < 0.01f);
+        assert(std::abs(Labelled(alone, ">").w - menu.w) < 0.01f && std::abs(Labelled(alone, ">").x - menu.x) < 0.5f);
     }
 
     // Hiding a part: chosen in the editor, gone in game, kept in the saved layout.

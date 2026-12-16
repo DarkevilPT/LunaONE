@@ -28,21 +28,76 @@ using luna::AmazonAuth;
 using luna::DeviceRegistration;
 using luna::Game;
 
-// LibraryScreen.java colours.
-constexpr std::uint32_t kBackground = 0xff100d1d, kText = 0xfffaf8ff, kSecondary = 0xffc7bdd4, kViolet = 0xffaa88ff,
-                        kGreen = 0xff78e3bd, kInk = 0xff151125, kShell = 0xe818142b, kCard = 0xff2a2240,
-                        kRank = 0xff6f42ea, kQuiet = 0x8dd8cce8, kRing = 0x867d718e, kPill = 0xfff0eaff;
-// The focus fill of the settings rows.
-constexpr std::uint32_t kFocus = 0xff5640bb;
-// The edge of the header's status pill, the sign-in panels and buttons.
-constexpr std::uint32_t kEdge = 0x668e80a6;
-constexpr std::size_t kPageSize = 10;
+// The logo's violet on a starry violet-black.
+constexpr std::uint32_t kBackground = 0xff0b0716, kText = 0xfff7f3ff, kSecondary = 0xffc7bdd4, kAccent = 0xff9470ff,
+                        kGreen = 0xff78e3bd, kShell = 0xe6140d26, kCard = 0xff1d1433, kQuiet = 0x99876bff,
+                        kRing = 0x80876bff;
+// The logo's own violet fills the main buttons, the A button, the ranks and
+// the sign-in's steps; text on it is white.
+constexpr std::uint32_t kLogo = 0xff7c4dff, kPill = kLogo, kRank = kLogo, kInk = 0xffffffff;
+// A faint violet fill: a focused tab, button or row; and the settings' focus.
+constexpr std::uint32_t kAccentFaint = 0x409470ff, kFocus = 0xff3a2c66;
+// The edge of the header's pill and discs, the sign-in panels and buttons.
+constexpr std::uint32_t kEdge = 0x80876bff;
 const char* const kSections[] = {"Top 10", "Reprendre", "Tous les jeux", "Luna Premium"};
+// The wall of covers, between the header and the footer.
+constexpr float kWallLeft = 64;
 
 float Progress(LibraryScene::Clock::time_point start, std::chrono::milliseconds length)
 {
     const auto elapsed = LibraryScene::Clock::now() - start;
     return std::clamp(std::chrono::duration<float>(elapsed).count() / std::chrono::duration<float>(length).count(), 0.f, 1.f);
+}
+
+// Titles under the covers, in capitals: ASCII, Latin-1, Latin Extended-A and
+// Cyrillic; other scripts stay as they are.
+std::string Upper(const std::string& text)
+{
+    std::string result;
+    result.reserve(text.size());
+    const auto put = [&](char32_t c) {
+        if (c < 0x80) result += static_cast<char>(c);
+        else if (c < 0x800)
+        {
+            result += static_cast<char>(0xc0 | (c >> 6));
+            result += static_cast<char>(0x80 | (c & 0x3f));
+        }
+        else
+        {
+            result += static_cast<char>(0xe0 | (c >> 12));
+            result += static_cast<char>(0x80 | ((c >> 6) & 0x3f));
+            result += static_cast<char>(0x80 | (c & 0x3f));
+        }
+    };
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const auto byte = static_cast<unsigned char>(text[i]);
+        char32_t c = byte;
+        std::size_t length = 1;
+        if (byte >= 0xc0 && byte < 0xe0 && i + 1 < text.size())
+        {
+            c = ((byte & 0x1f) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3f);
+            length = 2;
+        }
+        else if (byte >= 0xe0)
+        {
+            // Three bytes and more stay as they are.
+            length = byte >= 0xf0 ? 4 : 3;
+            result.append(text, i, length);
+            i += length;
+            continue;
+        }
+        if (c >= 'a' && c <= 'z') c -= 32;
+        else if ((c >= 0xe0 && c <= 0xfe && c != 0xf7)) c -= 32;
+        else if ((c >= 0x100 && c <= 0x137) || (c >= 0x14a && c <= 0x177)) c &= ~char32_t {1};
+        else if (((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17e)) && c % 2 == 0) c -= 1;
+        else if (c >= 0x430 && c <= 0x44f) c -= 32;
+        else if (c >= 0x450 && c <= 0x45f) c -= 80;
+        if (length == 1 || c >= 0x80) put(c);
+        else result.append(text, i, length);
+        i += length;
+    }
+    return result;
 }
 
 std::vector<Point> Arc(float l, float t, float r, float b, float start, float sweep, bool close = false)
@@ -171,6 +226,13 @@ void LibraryScene::Start()
     const auto preferences = LoadPlaybackPreferences();
     simple_ = preferences.simple_library;
     if (!preferences.market.empty()) market_ = preferences.market;
+    else if (const auto country = host_.DeviceCountry(); !country.empty())
+        for (const auto& market : luna::AmazonMarkets())
+            if (market.country == country)
+            {
+                market_ = market.code;
+                break;
+            }
     SetUiLanguageForMarket(saved_ ? registration.market_code : preferences.market);
     if (saved_) Connect();
 }
@@ -265,7 +327,7 @@ void LibraryScene::Scrollbar(float x, float top, float height, float before, flo
     const float thumb = std::clamp(height * shown / total, 36.f, height);
     const float at = top + (height - thumb) * before / std::max(1.f, before + after);
     Rect(At(x, top, 6, height), 0x24ffffff, 3);
-    Rect(At(x, at, 6, thumb), kViolet, 3);
+    Rect(At(x, at, 6, thumb), kAccent, 3);
 }
 
 
@@ -281,41 +343,28 @@ std::vector<Paint> LibraryScene::Draw(float width, float height)
     // height leaves room (a 4:3 handheld); otherwise only the text grows (a
     // phone, whose height is already full).
     const float zoom = std::max(1.f, host_.InterfaceScale());
-    const float fit = std::max(0.1f, std::min(width / 1280, height / 720));
-    scale_ = std::max(0.1f, std::min(width * zoom / 1280, height / 720));
+    // Held upright (a phone in portrait): the scale the screen has turned
+    // sideways, so everything keeps its size, and a layout as tall as the
+    // screen.
+    portrait_ = height > width * 1.15f;
+    const float across = portrait_ ? height : width, down = portrait_ ? width : height;
+    const float fit = std::max(0.1f, std::min(across / 1280, down / 720));
+    scale_ = std::max(0.1f, std::min(across * zoom / 1280, down / 720));
     text_zoom_ = std::max(1.f, zoom * fit / scale_);
     width_ = width / scale_;
-    offset_y_ = (height - 720 * scale_) / 2;
+    height_ = portrait_ ? height / scale_ : 720;
+    offset_y_ = portrait_ ? 0 : (height - 720 * scale_) / 2;
     offset_x_ = 0;
     login_count_ = 0;
-    // The sign-in shares the library's background.
-    {
-        Rect({0, 0, width, height}, kBackground);
-        // The selected game's artwork, cross-fading, under the shade.
-        const auto now = Clock::now();
-        if (!backdrop_wanted_.empty() && backdrop_wanted_ != backdrop_shown_ && now >= backdrop_due_ &&
-            host_.ImageReady(backdrop_wanted_))
-        {
-            backdrop_previous_ = backdrop_shown_;
-            backdrop_shown_ = backdrop_wanted_;
-            fade_started_ = now;
-        }
-        const float fade = Progress(fade_started_, 350ms);
-        if (fade >= 1) backdrop_previous_.clear();
-        if (client_)
-        {
-            Image({0, 0, width, height}, backdrop_previous_);
-            Image({0, 0, width, height}, backdrop_shown_, 0, fade);
-        }
-        Paint shade;
-        shade.kind = Paint::Kind::Shade;
-        shade.box = {0, 0, width, height};
-        paints_.push_back(shade);
-    }
-    if (loading_) DrawLoading();
+    // The Google TV's space behind every screen; no game picture (it slowed
+    // everything down).
+    SpaceBackdrop({0, 0, width, height});
+    // The settings are opaque: nothing is drawn under them.
+    if (settings_) DrawSettings();
+    else if (loading_) DrawLoading();
     else if (client_) DrawLibrary();
     else DrawLogin();
-    if (settings_) DrawSettings();
+    if (markets_ && !client_ && !settings_ && !loading_) DrawMarkets();
     if (panel_) DrawPanel();
     return std::move(paints_);
 }
@@ -323,21 +372,23 @@ std::vector<Paint> LibraryScene::Draw(float width, float height)
 bool LibraryScene::Animating() const
 {
     const auto now = Clock::now();
-    return loading_ || now - track_started_ < 260ms || now - grow_started_ < 170ms || now - fade_started_ < 360ms ||
-           now - settings_motion_at_ < 240ms ||
-           (backdrop_wanted_ != backdrop_shown_ && now < backdrop_due_ + 50ms);
+    // Frames only while something moves.
+    return loading_ || now - track_started_ < track_ms_ + 20ms || now - grow_started_ < 170ms ||
+           now - settings_motion_at_ < 240ms;
 }
 
 void LibraryScene::DrawLoading()
 {
-    Image(At(width_ / 2 - 48, 208, 96, 96), "lunaone:logo", 22);
-    Label(At(0, 322, width_, 48), "LunaONE", 34, kText, Font::Bold, Align::Center);
-    Label(At(80, 378, width_ - 160, 32), message_.empty() ? Tr("Chargement…") : message_, 19, kSecondary,
-          Font::Regular, Align::Center);
+    // The white logo, without the icon's square, and the squares that say it
+    // loads; nothing else.
+    const float w = 360, h = w * 232 / 612, top = height_ / 2 - h / 2 - 30;
+    if (host_.ImageReady("lunaone:mark"))
+        Image(At(width_ / 2 - w / 2, top, w, h), "lunaone:mark", 0, 1, true);
+    else
+        Label(At(0, top, width_, h), "LunaONE", 44, kText, Font::Bold, Align::Center);
     const int active = LaunchPulseIndex(Clock::now() - loading_since_);
     for (int i = 0; i < 3; ++i)
-        Rect(At(width_ / 2 - 26.5f + i * 21, 428, 11, 11), 0xffffffff, 2, 0, 0, i == active ? 1 : .23f);
-    Pill(At(width_ / 2 - 67, 476, 134, 52), Tr("Annuler"), false, device_ != InputDevice::Mouse, [this] { Cancel(); });
+        Rect(At(width_ / 2 - 26.5f + i * 21, top + h + 40, 11, 11), 0xffffffff, 2, 0, 0, i == active ? 1 : .23f);
 }
 
 void LibraryScene::LoginButton(float y, const std::string& title, bool primary, std::function<void()> action, float x,
@@ -349,7 +400,7 @@ void LibraryScene::LoginButton(float y, const std::string& title, bool primary, 
     // The library's buttons: light like Jouer for the main one, dark otherwise,
     // with a violet ring on focus.
     Rect(box, primary ? kPill : (focused ? 0xff3a2c66 : kShell), 28, focused ? 3 : (primary ? 0 : 1),
-         focused ? kViolet : kEdge);
+         focused ? (primary ? 0xffffffff : kAccent) : kEdge);
     Label(box, title, 19, primary ? kInk : kText, Font::Bold, Align::Center);
     Clickable(box, [this, index, action](int) {
         login_focus_ = index;
@@ -365,9 +416,11 @@ void LibraryScene::DrawLogin()
 {
     offset_x_ = 0;
     // The form first: its buttons are the first hits, in focus order.
-    constexpr float kTop = 211, kFormX = 88, kFormWidth = 432;
+    // Upright, the form then the steps under it, each across the width.
+    const float kTop = portrait_ ? 190 : 158, form_w = portrait_ ? width_ - 128 : 480, kFormX = 88,
+                kFormWidth = form_w - 48;
     const float form_height = saved_ ? 24 + 3 * 56 + 2 * 12 + 24 : 22 + 34 + 3 * 56 + 2 * 12 + 24;
-    Rect(At(64, kTop, 480, form_height), kShell, 20, 1, kEdge);
+    Rect(At(64, kTop, form_w, form_height), kShell, 20, 1, kEdge);
     float y = kTop + 24;
     if (saved_)
     {
@@ -385,47 +438,36 @@ void LibraryScene::DrawLogin()
         LoginButton(y += 68, Tr("Créer un code"), true, [this] { Connect(); }, kFormX, kFormWidth);
     }
     LoginButton(y += 68, Tr("Réglages"), false, [this] { ShowSettings(-1); }, kFormX, kFormWidth);
-    Label(At(64, kTop + form_height + 12, 480, 28), message_, 16, kSecondary);
-    if (busy_) LoginButton(kTop + form_height + 48, Tr("Annuler"), false, [this] { Cancel(); }, 64, 480);
+    Label(At(64, kTop + form_height + 12, form_w, 28), message_, 16, kSecondary);
+    if (busy_) LoginButton(kTop + form_height + 48, Tr("Annuler"), false, [this] { Cancel(); }, 64, form_w);
     if (login_focus_ >= login_count_) login_focus_ = login_count_ ? login_count_ - 1 : 0;
 
-    // Header, as in the library: logo and name, clock and connection, then
-    // the menu with the sign-in selected and the settings on the right.
+    // Header: the logo and name alone (the settings are in the form).
     Rect(At(40, 21, 46, 46), kShell, 12);
     Image(At(40, 21, 46, 46), "lunaone:logo", 12);
     Label(At(96, 21, 143, 46), "LunaONE", 25, kText, Font::Bold);
-    Rect(At(width_ - 638, 20, 372, 48), kShell, 24, 1, kEdge);
-    Label(At(width_ - 630, 20, 356, 48), host_.SystemStatus(), 15, kText, Font::Regular, Align::Center);
-    const auto menu = [this](const std::string& icon, const std::string& text, bool selected, float x, float top,
-                             float w, std::function<void()> action) {
-        const float diameter = 47;
-        const auto disc = At(x + (w - diameter) / 2, top, diameter, diameter);
-        Rect(disc, kShell, diameter / 2, selected ? 2 : 1, selected ? kViolet : kRing);
-        Icon(At(x + (w - diameter) / 2 + diameter / 4, top + diameter / 4, diameter / 2, diameter / 2), icon, kText);
-        Label(At(x, top + diameter + 3, w, 21), text, 14, selected ? kViolet : kText, Font::Bold, Align::Center);
-        if (action) Clickable(At(x, top, w, diameter + 25), [action](int) { action(); });
-    };
-    menu("account", Tr("Connexion"), true, 35, 78, 111, nullptr);
-    menu("settings", Tr("Réglages"), false, width_ - 133, 7, 86, [this] {
-        if (!busy_) ShowSettings(-1);
-    });
-
     // Heading: violet accent, the section, then what LunaONE is.
-    Rect(At(64, 165, 4, 20), kViolet, 2);
+    Rect(At(64, 104, 4, 20), kAccent, 2);
     const auto heading = Tr("Connexion Amazon");
-    Label(At(80, 157, 510, 36), heading, 20, kText, Font::Bold);
-    Label(At(80 + Width(heading, 20, Font::Bold) + 14, 157, width_ - 80 - Width(heading, 20, Font::Bold) - 14 - 64, 36),
-          Tr("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), 15, kSecondary);
+    Label(At(80, 96, 510, 36), heading, 20, kText, Font::Bold);
+    if (portrait_)
+        Label(At(80, 130, width_ - 144, 30), Tr("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), 15,
+              kSecondary);
+    else
+        Label(At(80 + Width(heading, 20, Font::Bold) + 14, 96, width_ - 80 - Width(heading, 20, Font::Bold) - 14 - 64,
+                 36),
+              Tr("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), 15, kSecondary);
 
     // The right panel: the steps, then the code and its QR.
-    const float left = 576, width = width_ - left - 64, inner = left + 28, inner_width = width - 56;
-    Rect(At(left, kTop, width, 420), kShell, 20, 1, kEdge);
+    const float left = portrait_ ? 64 : 576, width = width_ - left - 64, inner = left + 28, inner_width = width - 56;
+    const float panel_top = portrait_ ? kTop + form_height + (busy_ ? 120 : 56) : kTop;
+    Rect(At(left, panel_top, width, 420), kShell, 20, 1, kEdge);
     if (!code_.empty())
     {
-        Label(At(inner, kTop + 22, inner_width, 30), Tr("Scanne le QR code et saisis le code Amazon."), 18, kText,
+        Label(At(inner, panel_top + 22, inner_width, 30), Tr("Scanne le QR code et saisis le code Amazon."), 18, kText,
               Font::Bold);
         // The QR keeps a white plate: phone cameras read it best that way.
-        const float plate_top = kTop + 72;
+        const float plate_top = panel_top + 72;
         Rect(At(inner, plate_top, 212, 212), 0xffffffff, 16);
         const auto qr = MakeDeviceQr(code_address_);
         if (qr.size)
@@ -438,46 +480,56 @@ void LibraryScene::DrawLogin()
         }
         const float text_left = inner + 212 + 32, text_width = left + width - 28 - text_left;
         Label(At(text_left, plate_top + 18, text_width, 26), Tr("Ou ouvre cette page :"), 15, kSecondary);
-        Label(At(text_left, plate_top + 46, text_width, 30), code_address_, 19, kViolet);
+        Label(At(text_left, plate_top + 46, text_width, 30), code_address_, 19, kAccent);
         Label(At(text_left, plate_top + 100, text_width, 26), Tr("Puis saisis ce code :"), 15, kSecondary);
         Label(At(text_left, plate_top + 128, text_width, 72), code_, 50, kText, Font::Mono);
     }
     else
     {
-        Label(At(inner, kTop + 22, inner_width, 32), Tr("Comment se connecter"), 22, kText, Font::Bold);
+        Label(At(inner, panel_top + 22, inner_width, 32), Tr("Comment se connecter"), 22, kText, Font::Bold);
         const char* steps[] = {"Choisis le pays de ton compte Amazon, puis crée un code.",
                                "Scanne le QR code avec ton téléphone ou ouvre la page Amazon.",
                                "Saisis le code et confirme : ta bibliothèque Luna s’ouvre ici."};
         for (int i = 0; i < 3; ++i)
         {
-            const float top = kTop + 80 + i * 92;
+            const float top = panel_top + 80 + i * 92;
             Rect(At(inner, top, 44, 44), kRank, 22);
             Label(At(inner, top, 44, 44), std::to_string(i + 1), 20, kText, Font::Bold, Align::Center);
             Label(At(inner + 64, top - 4, inner_width - 64, 60), Tr(steps[i]), 17, kSecondary, Font::Regular,
                   Align::Left, true, false);
         }
     }
-    Label(At(inner, kTop + 420 - 46, inner_width, 28), Tr("Aucun mot de passe n’est saisi dans LunaONE."), 15, kViolet);
+    Label(At(inner, panel_top + 420 - 46, inner_width, 28), Tr("Aucun mot de passe n’est saisi dans LunaONE."), 15, kAccent);
 
-    Label(At(64, 682, std::max(200.f, width_ - 260), 30), Hints(), 13, kSecondary);
-    Label(At(width_ - 165, 682, 130, 30), VersionLabel(), 13, kText, Font::Regular, Align::Right);
+    Label(At(64, height_ - 38, std::max(200.f, width_ - 260), 30), Hints(), 13, kSecondary);
+    Label(At(width_ - 165, height_ - 38, 130, 30), VersionLabel(), 13, kText, Font::Regular, Align::Right);
 }
 
-void LibraryScene::DrawNavigation(const std::string& icon, const std::string& text, bool selected, float x, float y,
-                                  float w, int index, std::function<void()> action, const std::string& avatar)
+// The Google TV's space, over the plain colour for a platform that draws
+// only that.
+void LibraryScene::SpaceBackdrop(Box box)
 {
-    const float diameter = 47;
+    Rect(box, kBackground);
+    Paint space;
+    space.kind = Paint::Kind::Space;
+    space.box = box;
+    paints_.push_back(std::move(space));
+}
+
+// A round button of the header: the account (its picture), the search
+// (lit while a search is shown) or the settings.
+void LibraryScene::HeaderDisc(float x, float y, float size, const std::string& icon, const std::string& picture,
+                              bool marked, int index, std::function<void()> action)
+{
     const bool focused = device_ != InputDevice::Mouse && zone_ == kTop && top_index_ == index;
-    const bool marked = selected || focused;
-    const auto disc = At(x + (w - diameter) / 2, y, diameter, diameter);
-    Rect(disc, focused ? 0xff3a2c66 : kShell, diameter / 2, marked ? 2 : 1, marked ? kViolet : kRing);
-    Icon(At(x + (w - diameter) / 2 + diameter / 4, y + diameter / 4, diameter / 2, diameter / 2), icon, kText);
-    if (!avatar.empty()) Image(disc, avatar, diameter / 2);
-    // Whatever the text size, the label keeps clear of its neighbours.
-    float size = 14;
-    if (const float wide = Width(text, size, Font::Bold); wide > w - 14) size *= (w - 14) / wide;
-    Label(At(x, y + diameter + 3, w, 21), text, size, marked ? kViolet : kText, Font::Bold, Align::Center);
-    Clickable(At(x, y, w, diameter + 25), [this, index, action](int) {
+    const bool lit = marked || focused;
+    const auto box = At(x, y, size, size);
+    Rect(box, focused ? kAccentFaint : kShell, size / 2);
+    const float glyph = size * .46f;
+    Icon(At(x + (size - glyph) / 2, y + (size - glyph) / 2, glyph, glyph), icon, kText);
+    if (!picture.empty()) Image(box, picture, size / 2);
+    Rect(box, 0, size / 2, lit ? 3.f : 1.5f, lit ? kAccent : kEdge);
+    Clickable(At(x - 6, y - 6, size + 12, size + 12), [this, index, action](int) {
         if (busy_) return;
         zone_ = kTop;
         top_index_ = index;
@@ -485,199 +537,313 @@ void LibraryScene::DrawNavigation(const std::string& icon, const std::string& te
     });
 }
 
+// As on the TV: the account on the left, the sections in a pill between the
+// shoulder buttons, the search and the settings on the right.
+void LibraryScene::DrawHeader()
+{
+    constexpr float kMargin = 48, kRowTop = 20, kPillHeight = 72, kAvatar = 66, kDisc = 56;
+    const bool keys = device_ != InputDevice::Mouse;
+    const bool searching = !query_.empty();
+    const float settings_x = width_ - kMargin - kDisc, search_x = settings_x - 18 - kDisc;
+    // Upright, the pill takes a row of its own under the account, the logo
+    // and the two discs.
+    const float pill_top = portrait_ ? kRowTop + kPillHeight + 16 : kRowTop;
+    HeaderDisc(kMargin, kRowTop + (kPillHeight - kAvatar) / 2, kAvatar, "account", profile_.avatar_url, false, 5,
+               [this] { ShowAccount(); });
+    HeaderDisc(search_x, kRowTop + (kPillHeight - kDisc) / 2, kDisc, "search", {}, searching, 4, [this] { ShowSearch(); });
+    HeaderDisc(settings_x, kRowTop + (kPillHeight - kDisc) / 2, kDisc, "settings", {}, false, 6,
+               [this] { ShowSettings(-1); });
+    float pill_x = 0, pill_w = 0;
+    if (portrait_)
+    {
+        // The white logo between the account and the discs.
+        const float logo_w = std::min(150.f, search_x - kMargin - kAvatar - 48), logo_h = logo_w * 232 / 612;
+        if (host_.ImageReady("lunaone:mark"))
+            Image(At((width_ - logo_w) / 2, kRowTop + (kPillHeight - logo_h) / 2, logo_w, logo_h), "lunaone:mark", 0, 1,
+                  true);
+        pill_x = kMargin;
+        pill_w = width_ - 2 * kMargin;
+    }
+    else
+    {
+        // The pill between the account and the two discs, centred when there is room.
+        const float left_end = kMargin + kAvatar + 28, right_start = search_x - 28;
+        pill_w = std::min(860.f, std::max(320.f, right_start - left_end));
+        pill_x = std::clamp((width_ - pill_w) / 2, left_end, std::max(left_end, right_start - pill_w));
+    }
+    Rect(At(pill_x, pill_top, pill_w, kPillHeight), kShell, kPillHeight / 2, 1.5f, kEdge);
+    constexpr float kBumper = 48, kInset = 12;
+    const auto shoulder = [&](float x, input::PadButton button, int step) {
+        const auto box = At(x, pill_top + (kPillHeight - kBumper) / 2, kBumper, kBumper);
+        Rect(box, 0x26ffffff, kBumper / 2, 1, kEdge);
+        Label(box, Name(button), 15, kText, Font::Bold, Align::Center);
+        Clickable(At(x - 6, pill_top, kBumper + 12, kPillHeight), [this, step](int) {
+            if (!busy_) OpenSection((std::min(section_, 2) + step + 3) % 3);
+        });
+    };
+    shoulder(pill_x + kInset, input::PadButton::LeftShoulder, -1);
+    shoulder(pill_x + pill_w - kInset - kBumper, input::PadButton::RightShoulder, 1);
+    // Three equal tabs, their names at one size, the largest that fits.
+    const float tabs_x = pill_x + kInset + kBumper + 8, tab_w = (pill_w - 2 * (kInset + kBumper + 8)) / 3;
+    float size = 20;
+    for (int i = 0; i < 3; ++i)
+        if (const float wide = Width(Upper(Tr(kSections[i])), size, Font::Bold); wide > tab_w - 18)
+            size *= (tab_w - 18) / wide;
+    for (int i = 0; i < 3; ++i)
+    {
+        const float x = tabs_x + i * tab_w;
+        const bool active = !searching && std::min(section_, 2) == i;
+        const bool focused = keys && zone_ == kTop && top_index_ == i + 1;
+        if (focused)
+            Rect(At(x + 4, pill_top + 10, tab_w - 8, kPillHeight - 20), kAccentFaint, (kPillHeight - 20) / 2, 2, kAccent);
+        Label(At(x, pill_top, tab_w, kPillHeight - (active ? 6 : 0)), Upper(Tr(kSections[i])), size,
+              active || focused ? kText : 0xccf7f3ff, Font::Bold, Align::Center);
+        if (active) Rect(At(x + tab_w / 2 - 30, pill_top + kPillHeight - 15, 60, 4), kAccent, 2);
+        Clickable(At(x, pill_top, tab_w, kPillHeight), [this, i](int) {
+            if (busy_) return;
+            zone_ = kTop;
+            top_index_ = i + 1;
+            OpenSection(i);
+        });
+    }
+}
+
 void LibraryScene::DrawLibrary()
 {
-    // Header: logo, name, clock and connection, account and settings.
-    Rect(At(40, 21, 46, 46), kShell, 12);
-    Image(At(40, 21, 46, 46), "lunaone:logo", 12);
-    Label(At(96, 21, 143, 46), "LunaONE", 25, kText, Font::Bold);
-    Rect(At(width_ - 638, 20, 372, 48), kShell, 24, 1, kEdge);
-    std::string summary = host_.SystemStatus();
-    const auto plan = client_->Plan();
-    const auto plan_label = plan == AccountPlan::Premium ? std::string("Luna Premium") :
-                            plan == AccountPlan::Standard ? std::string("Luna Standard") : client_->PlanLabel();
-    if (!plan_label.empty()) summary += "   │   " + plan_label;
-    Label(At(width_ - 630, 20, 356, 48), summary, 15, kText, Font::Regular, Align::Center);
-
-    // Section icons, then account and settings: the top focus row (1 to 6).
-    // « Tous les jeux » holds the whole catalog, Luna Premium included.
-    const bool searching = !query_.empty();
-    const char* const icons[] = {"trophy", "clock", "grid"};
-    for (int i = 0; i < 3; ++i)
-        DrawNavigation(icons[i], Tr(kSections[i]), (section_ == i || (i == 2 && section_ == 3)) && !searching,
-                       35 + i * 111, 78, 111, i + 1, [this, i] { OpenSection(i); }, {});
-    DrawNavigation("search", Tr("Rechercher"), searching, 35 + 3 * 111, 78, 111, 4, [this] { ShowSearch(); }, {});
-    DrawNavigation("account", Tr("Compte"), false, width_ - 241, 7, 86, 5, [this] { ShowAccount(); }, profile_.avatar_url);
-    DrawNavigation("settings", Tr("Réglages"), false, width_ - 133, 7, 86, 6, [this] { ShowSettings(-1); }, {});
-
-    // Heading: violet accent, section and count, status on the right.
-    Rect(At(64, 165, 4, 20), kViolet, 2);
-    const auto heading = searching ? Tr("Rechercher") : Tr(kSections[section_]);
-    Label(At(80, 157, 510, 36), heading, 20, kText, Font::Bold);
-    Label(At(80 + Width(heading, 20, Font::Bold) + 14, 157, 300, 36),
-          TrFormat("{} jeux", {std::to_string(shown_.size())}), 15, kSecondary);
-    Label(At(width_ / 2, 157, width_ / 2 - 64, 36), message_, 14, kSecondary, Font::Regular, Align::Right);
-
+    // The wall first: what scrolls past its top or bottom goes under the
+    // header and the footer, drawn over it on the same space.
+    WallLayout();
     DrawCovers();
-    DrawDetails();
-    Label(At(64, 682, std::max(200.f, width_ - 260), 30), Hints(), 13, kSecondary);
-    Label(At(width_ - 165, 682, 130, 30), VersionLabel(), 13, kText, Font::Regular, Align::Right);
+    {
+        const float top = offset_y_ + WallTop() * scale_, bottom = offset_y_ + WallBottom() * scale_;
+        SpaceBackdrop({0, 0, pixel_width_, top});
+        SpaceBackdrop({0, bottom, pixel_width_, pixel_height_ - bottom});
+        Clickable({0, 0, pixel_width_, top}, [](int) {});
+        Clickable({0, bottom, pixel_width_, pixel_height_ - bottom}, [](int) {});
+    }
+    DrawHeader();
+    DrawFooter();
+}
+
+// Every game of the section on one wall that scrolls up and down, as many
+// covers a row as the width holds, each with its title under it.
+void LibraryScene::WallLayout()
+{
+    const float available = width_ - 2 * kWallLeft;
+    wall_gap_ = simple_ ? 5.f : 24.f;
+    // Upright, fewer and larger covers: three a row on a phone.
+    const float per_column = portrait_ ? 200 : 172;
+    const int columns =
+        simple_ ? 1 : std::clamp(static_cast<int>(std::lround((available + 22) / per_column)), portrait_ ? 2 : 3, 10);
+    cell_w_ = simple_ ? std::min(available - 8, 590.f) : (available - wall_gap_ * (columns - 1)) / columns;
+    cover_h_ = simple_ ? 42.f : cell_w_ * 1.45f;
+    cell_h_ = cover_h_ + (simple_ ? 0.f : 34.f);
+    // Turned or resized: the selected game stays on screen.
+    if (columns != columns_)
+    {
+        columns_ = columns;
+        FollowSelection(true);
+    }
+}
+
+float LibraryScene::WallHeight() const
+{
+    const std::size_t columns = static_cast<std::size_t>(std::max(1, columns_));
+    const std::size_t rows = (shown_.size() + columns - 1) / columns;
+    return rows ? rows * cell_h_ + (rows - 1) * wall_gap_ + 16 : 0;
 }
 
 void LibraryScene::DrawCovers()
 {
-    const float start = 64, y = 211;
-    first_ = selected_ / kPageSize * kPageSize;
-    const std::size_t last = std::min(first_ + kPageSize, shown_.size());
     const bool ranked = section_ == 0 && query_.empty();
-    const auto plan = client_->Plan();
-    const float grow = Progress(grow_started_, 160ms);
-    const float offset = TrackOffset();
     if (shown_.empty())
     {
-        Label(At(start, y + 47, width_ - start * 2, 56), Tr("Aucun jeu dans cette rubrique."), 24, kSecondary);
+        Label(At(kWallLeft, WallTop() + 47, width_ - kWallLeft * 2, 56), Tr("Aucun jeu dans cette rubrique."), 24,
+              kSecondary);
         return;
     }
-    if (simple_)
-    {
-        const float width = std::min(width_ - 2 * start - 8, 590.f);
-        track_length_ = (last - first_) * 47 + 8;
-        for (std::size_t i = first_; i < last; ++i)
+    const auto plan = client_->Plan();
+    const float limit = std::max(0.f, WallHeight() - WallView());
+    track_to_ = std::clamp(track_to_, 0.f, limit);
+    track_from_ = std::clamp(track_from_, 0.f, limit);
+    const float offset = TrackOffset(), grow = Progress(grow_started_, 160ms);
+    const std::size_t columns = static_cast<std::size_t>(std::max(1, columns_));
+    const float step = cell_h_ + wall_gap_;
+    // Only the rows on screen are drawn, so only their covers are asked for:
+    // the wall loads as it scrolls, never all at once.
+    const auto first_row = static_cast<std::size_t>(std::max(0.f, (offset - 8) / step));
+    const auto last_row = static_cast<std::size_t>(std::max(0.f, (offset + WallView()) / step)) + 1;
+    for (std::size_t row = first_row; row <= last_row; ++row)
+        for (std::size_t column = 0; column < columns; ++column)
         {
-            const float top = 4 + (i - first_) * 47 - offset;
-            if (top < -42 || top > 280) continue;
-            const auto box = At(start + 4, y + top, width, 42);
+            const std::size_t i = row * columns + column;
+            if (i >= shown_.size()) break;
+            const auto& game = shown_[i];
             const bool chosen = i == selected_;
-            Rect(box, kCard, 17, chosen ? 3 : 1, chosen ? kViolet : kQuiet);
-            Label(At(start + 16, y + top, width - 24, 42),
-                  (ranked ? "#" + std::to_string(i + 1) + "  " : std::string()) + shown_[i].title, 18, kText, Font::Bold);
-            Clickable(box, [this, i](int clicks) { CoverClicked(i, clicks); });
+            const float x = kWallLeft + column * (cell_w_ + wall_gap_), y = WallTop() + 8 + row * step - offset;
+            if (simple_)
+            {
+                const auto box = At(x + 4, y, cell_w_, cover_h_);
+                Rect(box, kCard, 17, chosen ? 3 : 1, chosen ? kAccent : kQuiet);
+                Label(At(x + 16, y, cell_w_ - 24, cover_h_),
+                      (ranked ? "#" + std::to_string(i + 1) + "  " : std::string()) + game.title, 18, kText, Font::Bold);
+                Clickable(box, [this, i](int clicks) { CoverClicked(i, clicks); });
+                continue;
+            }
+            const auto presentation = PresentLibraryGame(game, plan);
+            // The selected cover grows by 5.5 % around its centre, as on the TV.
+            const float extra = .0275f * (chosen ? grow : i == shrinking_ ? 1 - grow : 0);
+            const float w = cell_w_ * (1 + 2 * extra), h = cover_h_ * (1 + 2 * extra);
+            const float left = x - cell_w_ * extra, top = y - cover_h_ * extra;
+            const auto box = At(left, top, w, h);
+            Rect(box, kCard, 15);
+            Label(At(left + 8, top, w - 16, h), game.title, 16, kText, Font::Bold, Align::Center, true, true);
+            Image(box, ResizeAmazonImageUrl(presentation.cover, 480), 15);
+            Rect(box, 0, 15, chosen ? 3.5f : 1.5f, chosen ? kAccent : kQuiet);
+            if (ranked)
+            {
+                const auto badge = At(left + 11, top + 11, 37, 26);
+                Rect(badge, kRank, 13);
+                Label(badge, "#" + std::to_string(i + 1), 14, 0xffffffff, Font::Bold, Align::Center);
+            }
+            if (presentation.locked)
+            {
+                const auto holder = At(left + w - 35, top + 9, 26, 26);
+                Rect(holder, kShell, 12);
+                Icon(holder, "lock", kText);
+            }
+            Label(At(x - 4, y + cover_h_ + 8, cell_w_ + 8, 24), Upper(game.title), 15, chosen ? kText : 0xddf7f3ff,
+                  Font::Bold, Align::Center);
+            Clickable(At(x, y, cell_w_, cell_h_), [this, i](int clicks) { CoverClicked(i, clicks); });
         }
-        return;
-    }
-    const float card = 192, height = 256, gap = 22;
-    track_length_ = start * 2 + (last - first_) * (card + gap);
-    for (std::size_t i = first_; i < last; ++i)
-    {
-        const auto& game = shown_[i];
-        const auto presentation = PresentLibraryGame(game, plan);
-        // The selected cover grows by 5.5 % around its centre, as on the TV.
-        const float factor = i == selected_ ? grow : i == shrinking_ ? 1 - grow : 0;
-        const float extra = .0275f * factor;
-        const float x = start + (i - first_) * (card + gap) - offset;
-        if (x + card < -20 || x > width_ + 20) continue;
-        const float w = card * (1 + 2 * extra), h = height * (1 + 2 * extra);
-        const auto box = At(x - card * extra, y + 12 - height * extra, w, h);
-        const bool chosen = i == selected_;
-        Rect(box, kCard, 17);
-        Label(At(x + 8 - card * extra, y + 12 - height * extra, w - 16, h), game.title, 18, kText, Font::Bold,
-              Align::Center, true, true);
-        Image(box, ResizeAmazonImageUrl(presentation.cover, 480), 17);
-        Rect(box, 0, 17, chosen ? 3 : 1, chosen ? kViolet : kQuiet);
-        if (ranked)
-        {
-            const auto badge = At(x - card * extra + 11, y + 12 - height * extra + 11, 37, 26);
-            Rect(badge, kRank, 13);
-            Label(badge, "#" + std::to_string(i + 1), 14, 0xffffffff, Font::Bold, Align::Center);
-        }
-        if (presentation.locked)
-        {
-            const auto holder = At(x + card * (1 + extra) - 35, y + 12 - height * extra + 9, 26, 26);
-            Rect(holder, kShell, 12);
-            Icon(holder, "lock", kText);
-        }
-        Clickable(box, [this, i](int clicks) { CoverClicked(i, clicks); });
-    }
+    // No scrollbar beside the covers, as on the TV.
 }
 
-void LibraryScene::DrawDetails()
+// As on the TV: the name and version, the time, connection and plan; on the
+// right of the brand's line, the three buttons that matter; while a game
+// starts, Cancel. No game line, no hints: the wall takes the room.
+void LibraryScene::DrawFooter()
 {
-    const float left = 64, available = width_ - left * 2;
-    const bool keys = device_ != InputDevice::Mouse;
-    if (!shown_.empty())
-    {
-        const auto& game = shown_.at(selected_);
-        const auto presentation = PresentLibraryGame(game, client_->Plan());
-        Label(At(left, 495, available, 54), game.title, 34, kText, Font::Bold);
-        float x = left;
-        if (!presentation.offer.empty())
+    using input::PadButton;
+    const float right = width_ - kWallLeft, middle = portrait_ ? kWallLeft : kWallLeft + 400;
+    // The brand's line and the status under it; upright, the buttons get a
+    // row of their own under them, then the hints, centred.
+    const float line1 = height_ - (portrait_ ? 158 : 102), line2 = line1 + 34;
+    const float buttons_line = portrait_ ? line2 + 46 : line1, hints_line = portrait_ ? buttons_line + 42 : line2;
+    const Align hints_align = portrait_ ? Align::Center : Align::Right;
+    const auto spaced = [](const std::string& text) {
+        std::string result;
+        for (const char c : text)
         {
-            Label(At(x, 546, available, 32), presentation.offer, 15, presentation.included ? kGreen : kViolet, Font::Bold);
-            x += Width(presentation.offer, 15, Font::Bold) + 14;
+            if (!result.empty()) result += ' ';
+            result += c;
         }
-        Label(At(x, 546, left + available - x, 32), presentation.metadata, 15, kSecondary);
-        Pill(At(left, 594, 220, 52), "▶   " + Tr("JOUER"), true, keys && zone_ == kActions && action_index_ == kPlay,
-             [this] {
-                 zone_ = kActions;
-                 action_index_ = kPlay;
-                 PlaySelected();
-             });
-    }
-    if (shown_.size() > kPageSize)
-    {
-        // The library shows ten games at a time: these buttons say so and
-        // bring the previous or next ten, by touch, mouse or controller.
-        const std::size_t pages = (shown_.size() + kPageSize - 1) / kPageSize, page = first_ / kPageSize;
-        const std::size_t following = std::min(kPageSize, shown_.size() - std::min(shown_.size(), first_ + kPageSize));
-        const float x = left + 244;
-        const auto previous = "‹  " + TrFormat("{} précédents", {std::to_string(kPageSize)});
-        const auto next = TrFormat("{} suivants", {std::to_string(following ? following : kPageSize)}) + "  ›";
-        // At either end the button stays, dimmed, so that the bar keeps its place.
-        const auto dimmed = [this](Box box, const std::string& title) {
-            Rect(box, kShell, 26, 0, 0, .45f);
-            Label(box, title, 17, 0x66faf8ff, Font::Bold, Align::Center);
-        };
-        if (page > 0)
-            Pill(At(x, 594, 200, 52), previous, false, keys && zone_ == kActions && action_index_ == kPrevious, [this] {
-                zone_ = kActions;
-                action_index_ = kPrevious;
-                TurnPage(-1);
-            });
-        else
-            dimmed(At(x, 594, 200, 52), previous);
-        Label(At(x + 208, 594, 72, 52), std::to_string(page + 1) + " / " + std::to_string(pages), 15, kSecondary,
-              Font::Bold, Align::Center);
-        if (page + 1 < pages)
-            Pill(At(x + 288, 594, 200, 52), next, false, keys && zone_ == kActions && action_index_ == kNext, [this] {
-                zone_ = kActions;
-                action_index_ = kNext;
-                TurnPage(1);
-            });
-        else
-            dimmed(At(x + 288, 594, 200, 52), next);
-    }
+        return result;
+    };
+    const auto brand = spaced("LUNAONE");
+    Label(At(kWallLeft, line1, 380, 32), brand, 19, kText, Font::Bold);
+    Label(At(kWallLeft + Width(brand, 19, Font::Bold) + 18, line1, 120, 32), VersionLabel(), 15, kSecondary);
+    std::string status = host_.SystemStatus();
+    if (const auto plan = PlanName(); !plan.empty()) status += "   │   " + plan;
+    Label(At(kWallLeft, line2, portrait_ ? right - kWallLeft : 380, 28), status, 15, kSecondary);
+    const auto preferences = LoadPlaybackPreferences();
     if (busy_)
-        Pill(At(width_ - left - 134, 594, 134, 52), Tr("Annuler"), false, keys, [this] { Cancel(); });
+    {
+        Pill(At(right - 180, line1 - 4, 180, 46), Tr("Annuler"), false, device_ != InputDevice::Mouse, [this] { Cancel(); });
+        if (!message_.empty())
+            Label(At(middle, portrait_ ? hints_line : line2 + 10, right - middle, 26), message_, 13, kSecondary,
+                  Font::Regular, hints_align);
+        return;
+    }
+
+    // Ⓐ Jouer   Ⓧ Rechercher   Ⓨ Réglages on the right, each letter ringed
+    // like a controller button; tapped or clicked, each does it too. No hints:
+    // the screen stays light.
+    const auto menu = MenuButtons(preferences);
+    const auto a = Name(menu.swap_ab ? PadButton::B : PadButton::A);
+    const auto x_button = Name(menu.swap_xy ? PadButton::Y : PadButton::X);
+    const auto y_button = Name(menu.swap_xy ? PadButton::X : PadButton::Y);
+    constexpr float kButton = 36, kSize = 17, kGap = 10, kBetween = 40;
+    struct FooterButton
+    {
+        std::string glyph, title;
+        std::function<void()> action;
+        float ring = 0, text = 0;
+    };
+    std::vector<FooterButton> buttons{
+        {a, Tr("Jouer"), [this] { if (!busy_ && !shown_.empty()) PlaySelected(); }},
+        {x_button, Tr("Rechercher"), [this] { if (!busy_) ShowSearch(); }},
+        {y_button, Tr("Réglages"), [this] { if (!busy_) ShowSettings(-1); }},
+    };
+    float group = kBetween * (buttons.size() - 1);
+    for (auto& button : buttons)
+    {
+        button.ring = std::max(kButton, Width(button.glyph, 16, Font::Bold) + 16);
+        button.text = Width(button.title, kSize, Font::Bold);
+        group += button.ring + kGap + button.text;
+    }
+    const float button_top = buttons_line + (32 - kButton) / 2;
+    float x = right - group;
+    for (const auto& button : buttons)
+    {
+        const float start = x;
+        const auto ring = At(x, button_top, button.ring, kButton);
+        Rect(ring, kShell, kButton / 2, 2, kAccent);
+        Label(ring, button.glyph, 16, kText, Font::Bold, Align::Center);
+        Label(At(x += button.ring + kGap, buttons_line, button.text + 4, 32), button.title, kSize, kText, Font::Bold);
+        Clickable(At(start - 6, buttons_line - 8, button.ring + kGap + button.text + 12, 48),
+                  [action = button.action](int) { action(); });
+        x += button.text + kBetween;
+    }
+    // Under them, what just happened.
+    if (!message_.empty())
+        Label(At(middle, hints_line, right - middle, 28), message_, 13, kSecondary, Font::Regular, Align::Right);
 }
 
 void LibraryScene::Pill(Box box, const std::string& title, bool primary, bool focused, std::function<void()> action)
 {
-    Rect(box, primary ? kPill : kShell, 26, focused ? 3 : 0, kViolet);
+    Rect(box, primary ? kPill : kShell, 26, focused ? 3 : (primary ? 0 : 1.5f), focused ? kAccent : kEdge);
     Label(box, title, primary ? 20 : 17, primary ? kInk : kText, Font::Bold, Align::Center);
     Clickable(box, [action](int) { action(); });
 }
 
+std::string LibraryScene::PlanName() const
+{
+    if (!client_) return {};
+    const auto plan = client_->Plan();
+    return plan == AccountPlan::Premium ? std::string("Luna Premium") :
+           plan == AccountPlan::Standard ? std::string("Luna Standard") : client_->PlanLabel();
+}
+
 std::string LibraryScene::Name(input::PadButton button) const { return input::PadButtonName(family_, button); }
+
+input::ControllerOptions LibraryScene::MenuButtons(const PlaybackPreferences& preferences) const
+{
+    return input::MenuButtons(family_ == input::ControllerFamily::Nintendo, preferences.swap_ab, preferences.swap_xy);
+}
 
 std::string LibraryScene::Hints() const
 {
     using input::PadButton;
     const auto preferences = LoadPlaybackPreferences();
-    const std::string fullscreen = host_.Fullscreen() ? "Esc  " + Tr("Fenêtre") : "F11  " + Tr("Plein écran");
+    const std::string fullscreen = !host_.FullscreenChoice() ? std::string()
+                                   : host_.Fullscreen()        ? "Esc  " + Tr("Fenêtre")
+                                                               : host_.FullscreenKey() + "  " + Tr("Plein écran");
+    const std::string then_fullscreen = fullscreen.empty() ? std::string() : "    " + fullscreen;
     switch (device_)
     {
     case InputDevice::Gamepad:
-        return Name(preferences.swap_ab ? PadButton::B : PadButton::A) + "  " + Tr("Valider") + "    " +
-               Name(preferences.swap_ab ? PadButton::A : PadButton::B) + "  " + Tr("Retour") + "    " +
+        return Name(MenuButtons(preferences).swap_ab ? PadButton::B : PadButton::A) + "  " + Tr("Valider") + "    " +
+               Name(MenuButtons(preferences).swap_ab ? PadButton::A : PadButton::B) + "  " + Tr("Retour") + "    " +
                Name(PadButton::Menu) + "  " + Tr("Menu") +
                (preferences.virtual_keyboard && client_ ? "    " + host_.KeyboardShortcut(family_) + "  " + Tr("Clavier") : "") +
                "    " + TrFormat("Quitter une partie : {}", {host_.ExitShortcut(family_)});
     case InputDevice::Keyboard:
-        return "← → ↑ ↓ " + Tr("Naviguer") + "    ↵ " + Tr("Valider") + "    ⌫ " + Tr("Retour") + "    " + fullscreen;
+        return "← → ↑ ↓ " + Tr("Naviguer") + "    ↵ " + Tr("Valider") + "    ⌫ " + Tr("Retour") + then_fullscreen;
     case InputDevice::Mouse:
         if (host_.TouchScreen())
             return client_ ? Tr("Touche un jeu deux fois pour y jouer") : std::string();
-        return client_ ? Tr("Double-clic : jouer") + "    " + fullscreen : fullscreen;
+        return client_ ? Tr("Double-clic : jouer") + then_fullscreen : fullscreen;
     }
     return {};
 }
@@ -691,7 +857,7 @@ void LibraryScene::DrawPanel()
     // With the purple keyboard, the card stays at the top, above it, and the
     // keyboard's own line shows the search.
     const bool keyboard = KeyboardOpen();
-    const float width = 640, inner = width - 56, limit = 600;
+    const float width = std::min(panel_width_, width_ - 40), inner = width - 56, limit = height_ - 120;
     const float field_height = field_ && !keyboard ? 62 : 0;
     std::vector<int> buttons;
     for (std::size_t i = 0; i < rows_.size(); ++i)
@@ -721,9 +887,9 @@ void LibraryScene::DrawPanel()
     float height = 0;
     while (last < static_cast<int>(rows_.size()) && fits(panel_first_, last)) height += height_of(rows_[last++]);
     const float card_height = 84 + field_height + height + bar + 18;
-    const float left = (width_ - width) / 2, top = keyboard ? 12.f : std::max(12.f, (720 - card_height) / 2);
+    const float left = (width_ - width) / 2, top = keyboard ? 12.f : std::max(12.f, (height_ - card_height) / 2);
     const auto card = At(left, top, width, card_height);
-    Rect(card, 0xff1a1530, 22, 1, 0x668e80a6);
+    Rect(card, kCard, 22, 1, kEdge);
     Clickable(card, [](int) {});
     Label(At(left + 28, top + 22, inner, 40), panel_title_, 24, kText, Font::Bold);
     if (panel_first_ > 0) Label(At(left + width - 44, top + 30, 20, 20), "▲", 12, kSecondary);
@@ -733,7 +899,7 @@ void LibraryScene::DrawPanel()
     if (field_ && !keyboard)
     {
         // The search field: text centred with a margin, caret at the end.
-        Rect(At(left + 28, y, inner, 50), kCard, 12, 2, kViolet);
+        Rect(At(left + 28, y, inner, 50), kCard, 12, 2, kAccent);
         const bool empty = field_text_.empty();
         const bool caret = field_focused_ && (std::chrono::duration_cast<std::chrono::milliseconds>(
                                                   Clock::now().time_since_epoch()).count() / 530) % 2 == 0;
@@ -748,7 +914,7 @@ void LibraryScene::DrawPanel()
         const float row_height = height_of(row);
         if (row.kind == 4) continue;
         if (row.kind == 1)
-            Label(At(left + 30, y + 10, inner, 30), row.title, 14, kViolet, Font::Bold);
+            Label(At(left + 30, y + 10, inner, 30), row.title, 14, kAccent, Font::Bold);
         else if (row.kind == 2)
             Label(At(left + 30, y, inner, row_height), row.title, 15, kSecondary);
         else if (row.kind == 3)
@@ -757,9 +923,9 @@ void LibraryScene::DrawPanel()
         {
             const auto box = At(left + 20, y + 2, width - 40, row_height - 4);
             const bool focused = i == panel_focus_ && (keys || !field_);
-            Rect(box, focused ? 0x40aa88ff : 0, 12, focused && keys ? 2 : 0, kViolet);
+            Rect(box, focused ? 0x409470ff : 0, 12, focused && keys ? 2 : 0, kAccent);
             Label(At(left + 32, y + 2, inner * .62f, row_height - 4), (row.checked ? "✓  " : "") + row.title, 17,
-                  row.checked ? kViolet : kText, row.checked ? Font::Bold : Font::Regular);
+                  row.checked ? kAccent : kText, row.checked ? Font::Bold : Font::Regular);
             if (!row.value.empty())
                 Label(At(left + 20 + inner * .62f, y + 2, width - 52 - inner * .62f, row_height - 4), row.value + "   ›",
                       15, kSecondary, Font::Regular, Align::Right);
@@ -782,7 +948,7 @@ void LibraryScene::DrawPanel()
         right = x - 14;
         const auto box = At(x, top + card_height - 22 - 52, button_width, 52);
         const bool focused = i == panel_focus_ && keys && !field_focused_;
-        Rect(box, primary ? kPill : kShell, 26, focused ? 3 : (primary ? 0 : 1), focused ? kViolet : kRing);
+        Rect(box, primary ? kPill : kShell, 26, focused ? 3 : (primary ? 0 : 1), focused ? kAccent : kRing);
         Label(box, rows_[i].title, 17, primary ? kInk : kText, Font::Bold, Align::Center);
         Clickable(box, [this, i](int) {
             panel_focus_ = i;
@@ -855,7 +1021,8 @@ class SceneKeyboardCanvas
 void LibraryScene::DrawGameKeyboard()
 {
     const auto preferences = LoadPlaybackPreferences();
-    auto view = keys_->View(family_, preferences.swap_ab, preferences.swap_xy);
+    const auto menu = MenuButtons(preferences);
+    auto view = keys_->View(family_, menu.swap_ab, menu.swap_xy);
     // The search, also typed on a real keyboard.
     view.text = field_text_;
     SceneKeyboardCanvas canvas(paints_, host_);
@@ -864,65 +1031,40 @@ void LibraryScene::DrawGameKeyboard()
 
 float LibraryScene::TrackOffset() const
 {
-    const float t = Progress(track_started_, 250ms);
+    const float t = Progress(track_started_, track_ms_);
     const float eased = 1 - (1 - t) * (1 - t) * (1 - t);
     return track_from_ + (track_to_ - track_from_) * eased;
 }
 
-void LibraryScene::SetTrack(float offset, bool animated)
+// The wall's scroll from its top, kept within the wall.
+void LibraryScene::SetTrack(float offset, bool animated, std::chrono::milliseconds length)
 {
-    const float visible = simple_ ? 280 : width_;
-    offset = std::clamp(offset, 0.f, std::max(0.f, track_length_ - visible));
+    offset = std::clamp(offset, 0.f, std::max(0.f, WallHeight() - WallView()));
     track_from_ = animated ? TrackOffset() : offset;
     track_to_ = offset;
+    track_ms_ = length;
     track_started_ = animated ? Clock::now() : Clock::time_point{};
 }
 
+// The selected game's row, scrolled into view.
 void LibraryScene::FollowSelection(bool immediate)
 {
-    if (shown_.empty()) return;
-    first_ = selected_ / kPageSize * kPageSize;
-    const std::size_t last = std::min(first_ + kPageSize, shown_.size());
-    // As a float: an unsigned index would wrap below zero.
-    const float index = static_cast<float>(selected_ - first_);
-    if (simple_)
-    {
-        track_length_ = (last - first_) * 47 + 8;
-        const float top = 4 + index * 47;
-        float offset = track_to_;
-        if (top < offset) offset = top - 4;
-        if (top + 46 > offset + 280) offset = top + 46 - 280;
-        SetTrack(offset, !immediate);
-    }
-    else
-    {
-        track_length_ = 128 + (last - first_) * 214;
-        SetTrack(64 + index * 214 - 104, !immediate);
-    }
-    const auto presentation = PresentLibraryGame(shown_.at(selected_), client_->Plan());
-    backdrop_wanted_ = ResizeAmazonImageUrl(presentation.backdrop, 1280);
-    backdrop_due_ = Clock::now() + (immediate ? 0ms : 130ms);
+    if (shown_.empty() || selected_ >= shown_.size()) return;
+    const std::size_t columns = static_cast<std::size_t>(std::max(1, columns_));
+    const float top = static_cast<float>(selected_ / columns) * (cell_h_ + wall_gap_), bottom = top + cell_h_ + 16;
+    float offset = track_to_;
+    if (top < offset) offset = top;
+    else if (bottom > offset + WallView()) offset = bottom - WallView();
+    SetTrack(offset, !immediate);
 }
 
 void LibraryScene::Select(std::size_t index)
 {
     if (index >= shown_.size() || busy_) return;
-    const bool same_page = index / kPageSize == selected_ / kPageSize;
-    shrinking_ = same_page ? selected_ : SIZE_MAX;
+    shrinking_ = index != selected_ ? selected_ : SIZE_MAX;
     selected_ = index;
-    grow_started_ = same_page ? Clock::now() : Clock::time_point{};
-    FollowSelection(!same_page);
-    host_.Redraw();
-}
-
-void LibraryScene::TurnPage(int direction)
-{
-    const auto next = direction > 0 ? first_ + kPageSize : first_ == 0 ? shown_.size() : first_ - 1;
-    if (next >= shown_.size() || busy_) return;
-    selected_ = next;
-    shrinking_ = SIZE_MAX;
-    grow_started_ = {};
-    FollowSelection(true);
+    grow_started_ = Clock::now();
+    FollowSelection(false);
     host_.Redraw();
 }
 
@@ -936,8 +1078,7 @@ void LibraryScene::OpenSection(int section)
     selected_ = 0;
     shrinking_ = SIZE_MAX;
     grow_started_ = {};
-    track_from_ = track_to_ = 0;
-    FollowSelection(true);
+    SetTrack(0, false);
     host_.Redraw();
 }
 
@@ -967,7 +1108,8 @@ void LibraryScene::Used(InputDevice device)
 void LibraryScene::Navigate(Move move, InputDevice device)
 {
     Used(device);
-    if (panel_)
+    if (markets_) MarketMove(move);
+    else if (panel_)
     {
         PanelMove(move);
     }
@@ -992,7 +1134,7 @@ void LibraryScene::LibraryMove(Move move)
     const int active_top = searching ? 4 : std::min(section_, 2) + 1;
     switch (move)
     {
-    case Move::Menu: ShowSettings(-1); return;
+    case Move::Menu: case Move::Space: ShowSettings(-1); return;
     case Move::Search: ShowSearch(); return;
     case Move::PreviousSection: OpenSection((std::min(section_, 2) + 2) % 3); return;
     case Move::NextSection: OpenSection((std::min(section_, 2) + 1) % 3); return;
@@ -1003,8 +1145,11 @@ void LibraryScene::LibraryMove(Move move)
     }
     if (zone_ == kTop)
     {
-        if (move == Move::Left) top_index_ = std::max(1, top_index_ - 1);
-        else if (move == Move::Right) top_index_ = std::min(6, top_index_ + 1);
+        // Left to right: the account, the three sections, search, settings.
+        static constexpr int kOrder[] = {5, 1, 2, 3, 4, 6};
+        const auto at = std::ranges::find(kOrder, top_index_) - std::begin(kOrder);
+        if (move == Move::Left) top_index_ = kOrder[std::max<std::ptrdiff_t>(0, at - 1)];
+        else if (move == Move::Right) top_index_ = kOrder[std::min<std::ptrdiff_t>(5, at + 1)];
         else if (move == Move::Down && !shown_.empty()) zone_ = kCovers;
         else if (move == Move::Activate)
         {
@@ -1019,40 +1164,39 @@ void LibraryScene::LibraryMove(Move move)
     }
     else if (zone_ == kCovers)
     {
-        const auto back = simple_ ? Move::Up : Move::Left, forward = simple_ ? Move::Down : Move::Right;
-        const std::size_t last = std::min(first_ + kPageSize, shown_.size()) - 1;
-        if (move == back)
+        if (shown_.empty())
         {
-            if (selected_ > first_) Select(selected_ - 1);
-            else if (first_ > 0) TurnPage(-1);
-            else if (simple_) { zone_ = kTop; top_index_ = active_top; }
+            if (move == Move::Up) { zone_ = kTop; top_index_ = active_top; }
+            return;
         }
-        else if (move == forward)
+        // The wall: a cover at a time across, a row at a time up and down.
+        const std::size_t columns = static_cast<std::size_t>(std::max(1, columns_)), count = shown_.size();
+        if (move == Move::Left)
         {
-            if (selected_ < last) Select(selected_ + 1);
-            else if (last + 1 < shown_.size()) TurnPage(1);
-            else if (simple_) { zone_ = kActions; action_index_ = kPlay; }
+            if (selected_ % columns > 0) Select(selected_ - 1);
         }
-        else if (move == Move::Up) { zone_ = kTop; top_index_ = active_top; }
-        else if (move == Move::Down) { zone_ = kActions; action_index_ = kPlay; }
+        else if (move == Move::Right)
+        {
+            if ((selected_ + 1) % columns != 0 && selected_ + 1 < count) Select(selected_ + 1);
+        }
+        else if (move == Move::Up)
+        {
+            if (selected_ >= columns) Select(selected_ - columns);
+            else { zone_ = kTop; top_index_ = active_top; }
+        }
+        else if (move == Move::Down)
+        {
+            if (selected_ + columns < count) Select(selected_ + columns);
+            else if (selected_ / columns < (count - 1) / columns) Select(count - 1);
+        }
         else if (move == Move::Activate) PlaySelected();
     }
     else
     {
-        std::vector<int> order{kPlay};
-        const std::size_t pages = (shown_.size() + kPageSize - 1) / kPageSize, page = first_ / kPageSize;
-        if (shown_.size() > kPageSize && page > 0) order.push_back(kPrevious);
-        if (shown_.size() > kPageSize && page + 1 < pages) order.push_back(kNext);
-        auto at = std::ranges::find(order, action_index_);
-        if (at == order.end()) at = order.begin();
-        if (move == Move::Left && at != order.begin()) action_index_ = *(at - 1);
-        else if (move == Move::Right && at + 1 != order.end()) action_index_ = *(at + 1);
-        else if (move == Move::Up && !shown_.empty()) zone_ = kCovers;
-        else if (move == Move::Activate)
-        {
-            if (*at == kPlay) PlaySelected();
-            else TurnPage(*at == kNext ? 1 : -1);
-        }
+        // Under the wall: Play.
+        action_index_ = kPlay;
+        if (move == Move::Up && !shown_.empty()) zone_ = kCovers;
+        else if (move == Move::Activate) PlaySelected();
     }
 }
 
@@ -1136,7 +1280,7 @@ void LibraryScene::OpenKeyboard()
     keys_->Toggle();
     std::vector<TypedKey> none;
     keys_capture_ = keys_->Update(
-        input::ApplyControllerOptions(last_pad_, {preferences.swap_ab, preferences.swap_xy}), Clock::now(), none);
+        input::ApplyControllerOptions(last_pad_, MenuButtons(preferences)), Clock::now(), none);
     field_focused_ = true;
     host_.Redraw();
 }
@@ -1212,6 +1356,9 @@ void LibraryScene::Wheel(float dx, float dy)
         {
             settings_first_ = std::max(0, settings_first_ + (dy > 0 ? -1 : 1));
             settings_column_ = std::min(settings_column_, 1);
+            // The finger or the wheel now places the list, until a key moves
+            // the focus again: a row just switched no longer pulls it back.
+            settings_scrolled_ = true;
         }
     }
     else if (panel_)
@@ -1220,30 +1367,21 @@ void LibraryScene::Wheel(float dx, float dy)
     }
     else if (client_ && !loading_)
     {
-        const float delta = std::abs(dx) > std::abs(dy) ? dx : dy;
-        const float end = std::max(0.f, track_length_ - (simple_ ? 280 : width_));
-        const float target = TrackOffset() - delta / scale_;
-        // Pulling the row past its last cover shows the next ten games, past
-        // its first one the previous ten: the natural gesture on a touch screen.
-        const bool past_end = target > end + .5f, before_start = target < -.5f;
-        if (past_end || before_start)
-        {
-            overscroll_ += std::abs(delta) / scale_;
-            if (overscroll_ >= 140)
-            {
-                overscroll_ = 0;
-                if (past_end) TurnPage(1);
-                else if (first_ > 0) TurnPage(-1);
-            }
-            else
-                SetTrack(target, false);
-        }
-        else
-        {
-            overscroll_ = 0;
-            SetTrack(target, false);
-        }
+        // The wall follows the wheel or the finger, up and down.
+        const float delta = std::abs(dy) >= std::abs(dx) ? dy : dx;
+        SetTrack(TrackOffset() - delta / scale_, false);
     }
+    host_.Redraw();
+}
+
+// A flick carries the wall on, slowing down, about as far as the finger
+// would have gone in a third of a second.
+void LibraryScene::Fling(float dx, float dy)
+{
+    if (!client_ || loading_ || settings_ || panel_) return;
+    const float velocity = std::abs(dy) >= std::abs(dx) ? dy : dx;
+    if (std::abs(velocity) < 150) return;
+    SetTrack(TrackOffset() - velocity * .32f / scale_, true, 900ms);
     host_.Redraw();
 }
 
@@ -1270,11 +1408,17 @@ void LibraryScene::Backspace()
 bool LibraryScene::Escape()
 {
     Used(InputDevice::Keyboard);
-    if (panel_)
+    if (markets_) markets_ = false;
+    else if (panel_)
     {
         if (panel_back_) panel_back_();
     }
-    else if (settings_) SettingsMove(Move::Back);
+    // Back or Escape leaves the settings, unless a value is being chosen.
+    else if (settings_)
+    {
+        if (settings_editing_ >= 0) SettingsMove(Move::Back);
+        else CloseSettings();
+    }
     else return false;
     host_.Redraw();
     return true;
@@ -1314,7 +1458,8 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
     const auto& pad = *state;
     last_pad_ = pad;
     const auto preferences = LoadPlaybackPreferences();
-    const bool swapped = preferences.swap_ab;
+    const auto menu = MenuButtons(preferences);
+    const bool swapped = menu.swap_ab;
     enum : std::uint32_t { kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kA = 16, kB = 32, kMenu = 64, kY = 128, kX = 256 };
     std::uint32_t buttons = 0;
     const auto set = [&](bool on, std::uint32_t bit) { if (on) buttons |= bit; };
@@ -1325,9 +1470,9 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
     set(pad.buttons & (swapped ? input::kB : input::kA), kA);
     set(pad.buttons & (swapped ? input::kA : input::kB), kB);
     set(pad.buttons & input::kStart, kMenu);
-    // « Intervertir A/B » and « Intervertir X/Y » apply to the menus too.
-    set(pad.buttons & (preferences.swap_xy ? input::kX : input::kY), kY);
-    set(pad.buttons & (preferences.swap_xy ? input::kY : input::kX), kX);
+    // The letters printed on the pad: Y opens the settings, X the search.
+    set(pad.buttons & (menu.swap_xy ? input::kX : input::kY), kY);
+    set(pad.buttons & (menu.swap_xy ? input::kY : input::kX), kX);
     // L1 and R1 alone change the section when released.
     const std::uint32_t shoulders = (pad.buttons & input::kLeftShoulder ? 1u : 0u) |
                                     (pad.buttons & input::kRightShoulder ? 2u : 0u) |
@@ -1336,7 +1481,7 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
     if (KeyboardOpen() || keys_capture_)
     {
         std::vector<TypedKey> typed;
-        keys_capture_ = keys_->Update(input::ApplyControllerOptions(pad, {preferences.swap_ab, preferences.swap_xy}),
+        keys_capture_ = keys_->Update(input::ApplyControllerOptions(pad, menu),
                                       now, typed);
         if (pad.buttons || pad.left_trigger || pad.right_trigger) Used(InputDevice::Gamepad);
         Typed(typed);
@@ -1410,8 +1555,12 @@ void LibraryScene::Gamepad(const input::GamepadState* state, input::ControllerFa
             Navigate(move, InputDevice::Gamepad);
         }
     }
-    const std::pair<std::uint32_t, Move> actions[] = {{kA, Move::Activate}, {kB, Move::Back}, {kY, Move::Search},
-                                                      {kX, Move::Space}};
+    // In the library, Y opens the settings, as its footer says, and X the
+    // search; elsewhere Y searches and X is the space key.
+    const bool library = client_ && !panel_ && !settings_ && !loading_ && !markets_;
+    const std::pair<std::uint32_t, Move> actions[] = {{kA, Move::Activate}, {kB, Move::Back},
+                                                      {kY, library ? Move::Space : Move::Search},
+                                                      {kX, library ? Move::Search : Move::Space}};
     for (const auto& [bit, move] : actions)
         if (pressed & bit)
         {
@@ -1435,6 +1584,7 @@ void LibraryScene::OpenPanel(std::string title, std::vector<Row> rows, std::func
     panel_back_ = std::move(back);
     panel_first_ = 0;
     panel_focus_ = -1;
+    panel_width_ = 640;
     for (std::size_t i = 0; i < rows_.size() && panel_focus_ < 0; ++i)
         if (rows_[i].kind == 0) panel_focus_ = static_cast<int>(i);
     if (panel_focus_ < 0 && !rows_.empty() && rows_.back().kind == 4) panel_focus_ = static_cast<int>(rows_.size()) - 1;
@@ -1457,12 +1607,15 @@ void LibraryScene::ClosePanel()
 void LibraryScene::ShowAccount()
 {
     if (busy_ || !client_) return;
+    // The profile and its plan on one line: « Name - Luna Standard ».
+    std::string line = profile_.name;
+    if (const auto plan = PlanName(); !plan.empty()) line += (line.empty() ? "" : " - ") + plan;
     std::vector<Row> rows;
-    if (!profile_.name.empty()) rows.push_back({2, profile_.name});
-    if (const auto plan = client_->PlanLabel(); !plan.empty()) rows.push_back({2, plan});
+    if (!line.empty()) rows.push_back({3, line});
     rows.push_back({4, Tr("Annuler"), {}, false, [this] { ClosePanel(); }});
     rows.push_back({4, Tr("Se déconnecter"), {}, false, [this] { ConfirmSignOut(); }});
     OpenPanel(Tr("Compte"), std::move(rows), [this] { ClosePanel(); });
+    panel_width_ = 520;
 }
 
 void LibraryScene::ShowSearch()
@@ -1502,8 +1655,9 @@ void LibraryScene::SubmitSearch()
 
 std::vector<PlaybackChoice> LibraryScene::SettingsChoices(const PlaybackPreferences& preferences)
 {
-    return PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame(),
-                           true, host_.LowLatencyChoice(), host_.DeblockingChoice(), host_.MouseInGame());
+    return PlaybackChoices(preferences, host_.DecoderChoice(), host_.FilterChoice(), host_.FullscreenChoice(),
+                           host_.TouchControls(), host_.KeyboardInGame(), true, host_.LowLatencyChoice(),
+                           host_.DeblockingChoice(), host_.MouseInGame());
 }
 
 // The settings screen, as on the Mac: categories on the left, the rows of the
@@ -1548,6 +1702,7 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
         return category;
     };
     categories.push_back(section(PlaybackSection::General, "settings"));
+    categories.back().rows.push_back({Tr("Quitter LunaONE"), {}, 2, -1, false, [this] { host_.Quit(); }});
     // Under their sub-sections: how the keyboard plays, and the touch
     // controller's editor.
     std::map<std::string, std::vector<std::string>> controller_notes;
@@ -1579,10 +1734,11 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
     }
     SettingsCategory about {Tr("À propos"), "info", {}};
     about.rows.push_back({Tr("Vérifier les mises à jour"), {}, 2, -1, false, [this] { CheckUpdates(); }});
-    // The version itself checks for updates too.
-    about.rows.push_back({"LunaONE  " + VersionLabel(), {}, 2, -1, false, [this] { CheckUpdates(); }});
+    // The version is information only.
+    about.rows.push_back({"LunaONE  " + VersionLabel(), {}, 3});
     about.rows.push_back({Tr("Crédit") + "  " + ProjectCredit, {}, 3});
     about.rows.push_back({Tr(Disclaimer), {}, 3});
+    about.rows.push_back({"lunaone:mark", {}, 5});
     categories.push_back(std::move(about));
     return categories;
 }
@@ -1594,6 +1750,7 @@ void LibraryScene::ShowSettings(int)
     settings_ = true;
     settings_category_ = settings_column_ = settings_row_ = settings_first_ = 0;
     settings_editing_ = -1;
+    settings_scrolled_ = false;
     settings_motion_ = 3;
     settings_motion_at_ = Clock::now();
     host_.Redraw();
@@ -1629,12 +1786,13 @@ void LibraryScene::SettingsActivate(const SettingsEntry& entry, int row)
 
 void LibraryScene::SettingsMove(Move move)
 {
+    settings_scrolled_ = false;
     const auto categories = SettingsCategories();
     settings_category_ = std::clamp(settings_category_, 0, static_cast<int>(categories.size()) - 1);
     const auto& category = categories[settings_category_];
     std::vector<int> targets;
     for (std::size_t i = 0; i < category.rows.size(); ++i)
-        if (category.rows[i].kind != 3 && category.rows[i].kind != 4) targets.push_back(static_cast<int>(i));
+        if (category.rows[i].kind < 3) targets.push_back(static_cast<int>(i));
     const auto change_category = [&](int index) {
         index = std::clamp(index, 0, static_cast<int>(categories.size()) - 1);
         if (index == settings_category_) return;
@@ -1711,17 +1869,12 @@ void LibraryScene::DrawSettings()
     settings_category_ = std::clamp(settings_category_, 0, static_cast<int>(categories.size()) - 1);
     const auto& category = categories[settings_category_];
     const bool keys = device_ != InputDevice::Mouse;
-    // Opaque, with the library's dark violet going darker downwards.
-    Rect({0, 0, pixel_width_, pixel_height_}, 0xff100d1d);
-    Paint shade;
-    shade.kind = Paint::Kind::Shade;
-    shade.box = {0, 0, pixel_width_, pixel_height_};
-    paints_.push_back(shade);
+    // On the space alone: nothing of the library under it.
     Clickable({0, 0, pixel_width_, pixel_height_}, [](int) {});
     Label(At(64, 32, 500, 50), Tr("Réglages"), 30, kText, Font::Bold);
     const bool close_focused = keys && settings_column_ == -1;
-    Rect(At(width_ - 64 - 150, 34, 150, 46), close_focused ? 0x33aa88ff : kShell, 23, close_focused ? 3 : 1,
-         close_focused ? kViolet : kRing);
+    Rect(At(width_ - 64 - 150, 34, 150, 46), close_focused ? 0x339470ff : kShell, 23, close_focused ? 3 : 1,
+         close_focused ? kAccent : kRing);
     Label(At(width_ - 64 - 150, 34, 150, 46), Tr("Fermer"), 16, kText, Font::Bold, Align::Center);
     Clickable(At(width_ - 64 - 150, 34, 150, 46), [this](int) { CloseSettings(); });
 
@@ -1730,14 +1883,18 @@ void LibraryScene::DrawSettings()
     float side = 300;
     for (const auto& item : categories) side = std::max(side, 58 + Width(item.title, 18, Font::Bold) + 14);
     side = std::min(side, std::max(300.f, width_ / 3));
-    for (std::size_t i = 0; i < categories.size(); ++i)
+    // Upright, one list at a time: the categories across the width, then the
+    // one opened, its title leading back to them.
+    const bool list_only = portrait_ && settings_column_ <= 0, pane_only = portrait_ && settings_column_ >= 1;
+    if (portrait_) side = width_ - 128;
+    for (std::size_t i = 0; i < categories.size() && !pane_only; ++i)
     {
         const bool chosen = static_cast<int>(i) == settings_category_;
         const bool focused = chosen && keys && settings_column_ == 0;
         const float y = 112 + i * 62;
-        Rect(At(64, y, side, 54), chosen ? 0x33aa88ff : 0, 14, focused ? 2 : 0, kViolet);
-        if (chosen) Rect(At(64, y + 14, 4, 26), kViolet, 2);
-        Icon(At(84, y + 15, 24, 24), categories[i].icon, chosen ? kViolet : kText);
+        Rect(At(64, y, side, 54), chosen ? 0x339470ff : 0, 14, focused ? 2 : 0, kAccent);
+        if (chosen) Rect(At(64, y + 14, 4, 26), kAccent, 2);
+        Icon(At(84, y + 15, 24, 24), categories[i].icon, chosen ? kAccent : kText);
         Label(At(122, y, side - 70, 54), categories[i].title, 18, chosen ? kText : kSecondary, chosen ? Font::Bold : Font::Regular);
         Clickable(At(64, y, side, 54), [this, i](int) {
             if (settings_category_ != static_cast<int>(i))
@@ -1749,12 +1906,23 @@ void LibraryScene::DrawSettings()
             settings_column_ = 0;
             settings_editing_ = -1;
             settings_first_ = 0;
+            if (portrait_)
+            {
+                // Upright, a tap opens the category.
+                const auto& rows = SettingsCategories()[i].rows;
+                const auto first = std::ranges::find_if(rows, [](const SettingsEntry& entry) { return entry.kind < 3; });
+                settings_column_ = 1;
+                settings_row_ = first == rows.end() ? 0 : static_cast<int>(first - rows.begin());
+                settings_scrolled_ = false;
+            }
         });
     }
-    Rect(At(64 + side + 28, 112, 1, 540), 0x26ffffff);
+    if (list_only) return;
+    if (!portrait_) Rect(At(64 + side + 28, 112, 1, height_ - 180), 0x26ffffff);
 
     // Right: the rows of the category, or the values of the row being chosen.
-    const float pane_x = 64 + side + 60, pane_width = width_ - pane_x - 64, pane_top = 104, pane_height = 548;
+    const float pane_x = pane_only ? 64 : 64 + side + 60, pane_width = width_ - pane_x - 64, pane_top = 104,
+                pane_height = height_ - 172;
     const std::size_t pane_start = paints_.size();
     if (settings_editing_ >= 0)
     {
@@ -1762,7 +1930,8 @@ void LibraryScene::DrawSettings()
         const auto& choice = choices.at(settings_editing_);
         Label(At(pane_x, pane_top + 8, pane_width, 44), "‹   " + choice.title, 22, kText, Font::Bold);
         Clickable(At(pane_x, pane_top + 8, pane_width, 44), [this](int) { SettingsMove(Move::Back); });
-        const int visible = 7, count = static_cast<int>(choice.labels.size());
+        const int visible = std::max(7, static_cast<int>((pane_height - 64) / 62)),
+                  count = static_cast<int>(choice.labels.size());
         int first = std::clamp(settings_value_ - visible + 1, 0, std::max(0, count - visible));
         first = std::min(first, settings_value_);
         for (int v = first; v < std::min(count, first + visible); ++v)
@@ -1770,9 +1939,9 @@ void LibraryScene::DrawSettings()
             const bool current = static_cast<std::size_t>(v) == choice.selected;
             const bool focused = v == settings_value_ && keys;
             const auto box = At(pane_x, pane_top + 64 + (v - first) * 62, pane_width, 54);
-            Rect(box, focused ? 0x33aa88ff : 0x12ffffff, 14, focused ? 2 : 0, kViolet);
-            Rect(At(pane_x + 20, pane_top + 64 + (v - first) * 62 + 17, 20, 20), current ? kViolet : 0, 10, 2,
-                 current ? kViolet : kRing);
+            Rect(box, focused ? 0x339470ff : 0x12ffffff, 14, focused ? 2 : 0, kAccent);
+            Rect(At(pane_x + 20, pane_top + 64 + (v - first) * 62 + 17, 20, 20), current ? kAccent : 0, 10, 2,
+                 current ? kAccent : kRing);
             if (current) Rect(At(pane_x + 26, pane_top + 64 + (v - first) * 62 + 23, 8, 8), 0xffffffff, 4);
             Label(At(pane_x + 56, pane_top + 64 + (v - first) * 62, pane_width - 76, 54), choice.labels[v], 18,
                   current ? kText : kSecondary, current ? Font::Bold : Font::Regular);
@@ -1793,21 +1962,31 @@ void LibraryScene::DrawSettings()
     }
     else
     {
-        Label(At(pane_x, pane_top + 8, pane_width, 44), category.title, 22, kText, Font::Bold);
+        if (pane_only)
+        {
+            Label(At(pane_x, pane_top + 8, pane_width, 44), "‹   " + category.title, 22, kText, Font::Bold);
+            Clickable(At(pane_x, pane_top + 8, pane_width, 44), [this](int) {
+                settings_column_ = 0;
+                settings_motion_ = 2;
+                settings_motion_at_ = Clock::now();
+            });
+        }
+        else
+            Label(At(pane_x, pane_top + 8, pane_width, 44), category.title, 22, kText, Font::Bold);
         // Notes wrap onto as many lines as their text needs.
         const auto height = [&](const SettingsEntry& entry) {
             if (entry.kind == 3) return std::max(40.f, TextHeight(entry.title, 15, Font::Regular, pane_width - 40) + 16);
-            return entry.kind == 4 ? 44.f : 62.f;
+            return entry.kind == 4 ? 44.f : entry.kind == 5 ? 100.f : 62.f;
         };
         const int rows = static_cast<int>(category.rows.size());
         // Keep the focused row inside the pane; on the last row that can be
         // focused, the notes after it come into view too.
-        if (settings_column_ == 1 && settings_row_ < rows)
+        if (settings_column_ == 1 && settings_row_ < rows && !settings_scrolled_)
         {
             settings_first_ = std::min(settings_first_, settings_row_);
             int until = rows - 1;
             for (int i = settings_row_ + 1; i < rows; ++i)
-                if (category.rows[i].kind != 3 && category.rows[i].kind != 4) until = settings_row_;
+                if (category.rows[i].kind < 3) until = settings_row_;
             const auto fits = [&](int first) {
                 float total = 0;
                 for (int i = first; i <= until; ++i) total += height(category.rows[i]);
@@ -1830,8 +2009,16 @@ void LibraryScene::DrawSettings()
                 // A sub-heading: small, violet and bold, a little apart from
                 // the rows above.
                 Label(At(pane_x + 20, pane_top + y + (i == settings_first_ ? 4 : 14), pane_width - 40, 26),
-                      entry.title, 15, kViolet, Font::Bold);
+                      entry.title, 15, kAccent, Font::Bold);
                 y += 44;
+                continue;
+            }
+            if (entry.kind == 5)
+            {
+                // The white LunaONE logo of the start screen, on the left
+                // under the text above it.
+                Image(At(pane_x + 20, pane_top + y + 16, 180, 180 * 232 / 612.f), entry.title, 0, 1, true);
+                y += height(entry);
                 continue;
             }
             if (entry.kind == 3)
@@ -1844,21 +2031,21 @@ void LibraryScene::DrawSettings()
             }
             const bool focused = keys && settings_column_ == 1 && i == settings_row_;
             const auto box = At(pane_x, pane_top + y, pane_width, 54);
-            Rect(box, focused ? 0x33aa88ff : 0x12ffffff, 14, focused ? 2 : 0, kViolet);
+            Rect(box, focused ? 0x339470ff : 0x12ffffff, 14, focused ? 2 : 0, kAccent);
             const bool accent = entry.kind == 2;
-            Label(At(pane_x + 20, pane_top + y, pane_width * .55f, 54), entry.title, 18, accent ? kViolet : kText,
+            Label(At(pane_x + 20, pane_top + y, pane_width * .55f, 54), entry.title, 18, accent ? kAccent : kText,
                   entry.kind == 2 ? Font::Bold : Font::Regular);
             if (entry.kind == 1)
             {
                 // A switch: violet and to the right when on.
-                Rect(At(pane_x + pane_width - 76, pane_top + y + 12, 54, 30), entry.on ? kViolet : 0x40ffffff, 15);
+                Rect(At(pane_x + pane_width - 76, pane_top + y + 12, 54, 30), entry.on ? kAccent : 0x40ffffff, 15);
                 Rect(At(pane_x + pane_width - 76 + (entry.on ? 27 : 3), pane_top + y + 15, 24, 24), 0xffffffff, 12);
             }
             else if (entry.kind == 0)
                 Label(At(pane_x + pane_width * .5f, pane_top + y, pane_width * .5f - 22, 54), entry.value + "   ›", 15,
                       kSecondary, Font::Regular, Align::Right);
             else
-                Label(At(pane_x + pane_width - 60, pane_top + y, 40, 54), "›", 20, kViolet, Font::Bold, Align::Right);
+                Label(At(pane_x + pane_width - 60, pane_top + y, 40, 54), "›", 20, kAccent, Font::Bold, Align::Right);
             Clickable(box, [this, entry, i](int) { SettingsActivate(entry, i); });
             y += 62;
         }
@@ -1883,15 +2070,6 @@ void LibraryScene::DrawSettings()
         }
     }
 
-    // Hints for the device in use.
-    using input::PadButton;
-    const bool swapped = LoadPlaybackPreferences().swap_ab;
-    const std::string hint = device_ == InputDevice::Gamepad
-        ? Name(swapped ? PadButton::B : PadButton::A) + "  " + Tr("Valider") + "    " +
-              Name(swapped ? PadButton::A : PadButton::B) + "  " + Tr("Retour") + "    " + Name(PadButton::LeftShoulder) +
-              " / " + Name(PadButton::RightShoulder) + "  " + Tr("Rubriques")
-        : "↑ ↓ ← →  " + Tr("Naviguer") + "    ↵  " + Tr("Valider") + "    Esc  " + Tr("Retour");
-    Label(At(64, 682, width_ - 128, 30), hint, 13, kSecondary);
 }
 
 void LibraryScene::ApplyChoice(std::size_t index, std::size_t value)
@@ -1916,18 +2094,84 @@ void LibraryScene::ApplyChoice(std::size_t index, std::size_t value)
     }
 }
 
+// Every country at once, on its own screen: a tap, a click or A chooses one,
+// B or Esc goes back.
 void LibraryScene::ShowMarkets()
 {
-    std::vector<Row> rows;
-    for (const auto& market : luna::AmazonMarkets())
+    const auto& markets = luna::AmazonMarkets();
+    market_focus_ = 0;
+    for (std::size_t i = 0; i < markets.size(); ++i)
+        if (markets[i].code == market_) market_focus_ = i;
+    markets_ = true;
+}
+
+void LibraryScene::DrawMarkets()
+{
+    const auto& markets = luna::AmazonMarkets();
+    const bool keys = device_ != InputDevice::Mouse;
+    SpaceBackdrop({0, 0, pixel_width_, pixel_height_});
+    Clickable({0, 0, pixel_width_, pixel_height_}, [](int) {});
+    Label(At(64, 34, width_ - 128, 44), Tr("Pays du compte"), 28, kText, Font::Bold, Align::Center);
+    Label(At(64, 80, width_ - 128, 30), Tr("Choisis le pays de ton compte Amazon."), 16, kSecondary, Font::Regular,
+          Align::Center);
+    const int columns = width_ >= 1000 ? 4 : 3;
+    market_columns_ = columns;
+    constexpr float kGap = 16, kCell = 74;
+    const float grid_w = std::min(width_ - 128, 1080.f), cell_w = (grid_w - kGap * (columns - 1)) / columns;
+    const float left = (width_ - grid_w) / 2, top = 132;
+    for (std::size_t i = 0; i < markets.size(); ++i)
     {
+        const auto& market = markets[i];
+        const float x = left + static_cast<float>(i % columns) * (cell_w + kGap);
+        const float y = top + static_cast<float>(i / columns) * (kCell + kGap);
+        const bool chosen = market.code == market_, focused = keys && i == market_focus_;
+        const auto box = At(x, y, cell_w, kCell);
+        Rect(box, chosen ? kLogo : kShell, 18, focused ? 3 : 1.5f, focused ? (chosen ? 0xffffffff : kAccent) : kEdge);
+        Label(At(x + 12, y + 9, cell_w - 24, 32), market.native_name, 19, kText, Font::Bold, Align::Center);
+        Label(At(x + 12, y + 41, cell_w - 24, 24), "amazon." + market.domain, 13, chosen ? kText : kSecondary,
+              Font::Regular, Align::Center);
         const std::string code = market.code;
-        rows.push_back({0, market.native_name, {}, code == market_, [this, code] {
+        Clickable(box, [this, code, i](int) {
+            market_focus_ = i;
             market_ = code;
-            ClosePanel();
-        }});
+            markets_ = false;
+        });
     }
-    OpenPanel(Tr("Pays du compte"), std::move(rows), [this] { ClosePanel(); });
+    const auto back = At(width_ / 2 - 110, height_ - 102, 220, 52);
+    const bool back_focused = keys && market_focus_ >= markets.size();
+    Rect(back, back_focused ? 0xff3a2c66 : kShell, 26, back_focused ? 3 : 1.5f, back_focused ? kAccent : kEdge);
+    Label(back, Tr("Retour"), 17, kText, Font::Bold, Align::Center);
+    Clickable(back, [this](int) { markets_ = false; });
+}
+
+void LibraryScene::MarketMove(Move move)
+{
+    const auto& markets = luna::AmazonMarkets();
+    const std::size_t count = markets.size(), columns = static_cast<std::size_t>(std::max(1, market_columns_));
+    auto& at = market_focus_;
+    switch (move)
+    {
+    case Move::Left:
+        if (at < count && at % columns > 0) --at;
+        break;
+    case Move::Right:
+        if (at + 1 < count && (at + 1) % columns != 0) ++at;
+        break;
+    case Move::Up:
+        if (at >= count) at = count - 1;
+        else if (at >= columns) at -= columns;
+        break;
+    case Move::Down:
+        if (at + columns < count) at += columns;
+        else at = count;
+        break;
+    case Move::Activate:
+        if (at < count) market_ = markets[at].code;
+        markets_ = false;
+        break;
+    case Move::Back: markets_ = false; break;
+    default: break;
+    }
 }
 
 void LibraryScene::ConfirmSignOut()
@@ -1943,9 +2187,9 @@ void LibraryScene::CheckUpdates()
     if (checking_updates_) return;
     checking_updates_ = true;
     OpenPanel(Tr("Vérifier les mises à jour"), {{3, Tr("Vérification des mises à jour…")}}, [this] { ClosePanel(); });
-    std::thread([this, alive = alive_] {
+    std::thread([this, alive = alive_, host_installs = host_.InstallsUpdates()] {
         auto update = FindUpdate();
-        const bool installable = CanInstallUpdate(update);
+        const bool installable = host_installs ? update.Downloadable() : CanInstallUpdate(update);
         host_.Post([this, alive, update = std::move(update), installable] {
             if (!alive->load()) return;
             checking_updates_ = false;
@@ -1965,6 +2209,12 @@ void LibraryScene::CheckUpdates()
 void LibraryScene::StartUpdate(UpdateInfo update)
 {
     if (checking_updates_) return;
+    if (host_.InstallsUpdates())
+    {
+        ClosePanel();
+        host_.InstallUpdate(update);
+        return;
+    }
     checking_updates_ = true;
     // No way back while files are being replaced.
     OpenPanel(Tr("Mise à jour de LunaONE"),
@@ -2189,7 +2439,6 @@ void LibraryScene::AddExplored(std::shared_ptr<luna::LunaClient> client, std::ve
     shown_ = LibraryGames(LibrarySection::All, shelves_, catalog_, client_->Plan());
     for (std::size_t i = 0; i < shown_.size(); ++i)
         if (!asin.empty() && shown_[i].asin == asin) selected_ = i;
-    first_ = selected_ / kPageSize * kPageSize;
     host_.Redraw();
 }
 
@@ -2222,7 +2471,6 @@ void LibraryScene::SignOut()
             saved_ = false;
             settings_ = false;
             message_.clear();
-            backdrop_wanted_ = backdrop_shown_ = backdrop_previous_ = {};
             host_.Redraw();
         });
     });

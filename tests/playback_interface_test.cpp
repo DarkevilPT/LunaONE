@@ -61,30 +61,42 @@ int main()
         assert(latency_only.size() == tuned.size() - 1 && latency_only.back().title == Tr("Mode faible latence") &&
                latency_only.back().group == Tr("Optimisation vidéo"));
         // Elsewhere, only the keyboard mode, the bitrate mode, the two
-        // sensitivities, the Select combinations and the on-screen keyboard
-        // say what they do.
+        // sensitivities, the controller without sticks and the on-screen
+        // keyboard say what they do.
         const auto plain = PlaybackChoices(PlaybackPreferences{});
-        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 10);
+        const char* const sticks[] = {"Croix directionnelle pour joystick gauche", "A/B/X/Y pour joystick droit",
+                                      "Select + A/B/X/Y pour joystick droit", "Select + L1/R1 pour L3/R3",
+                                      "Select + croix directionnelle"};
+        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 12);
         for (const auto& row : plain)
             assert(row.note.empty() || row.title == Tr("Clavier en jeu") || row.title == Tr("Mode de débit") ||
                    row.title == Tr("Sensibilité des joysticks") || row.title == Tr("Sensibilité de la souris") ||
                    row.title == Tr("Clavier virtuel") || row.title == Tr("Taille du clavier virtuel") ||
-                   row.title == Tr("Opacité du clavier virtuel") || row.title == Tr("Select + L1 / R1 : L3 / R3") ||
-                   row.title == Tr("Select + croix : croix directionnelle") ||
-                   row.title == Tr("Select + A/B/X/Y : joystick droit"));
-        // The Select combinations, in the controller's buttons, off at first.
-        for (const char* title : {"Select + L1 / R1 : L3 / R3", "Select + croix : croix directionnelle",
-                                  "Select + A/B/X/Y : joystick droit"})
+                   row.title == Tr("Opacité du clavier virtuel") ||
+                   std::ranges::any_of(sticks, [&](const char* title) { return row.title == Tr(title); }));
+        // « Manette sans joysticks »: five rows in this order, right after
+        // the buttons and sticks, each saying what it does, all off at first.
         {
-            const auto row = std::ranges::find_if(plain, [&](const auto& choice) { return choice.title == Tr(title); });
-            assert(row != plain.end() && row->section == PlaybackSection::Controller &&
-                   row->group == Tr("Boutons et joysticks") && row->selected == 0);
-        }
-        {
-            PlaybackPreferences combos;
-            for (const auto& row : plain)
-                if (row.title.starts_with("Select + ")) row.apply(combos, 1);
-            assert(combos.select_stick_clicks && combos.select_dpad && combos.select_face_stick);
+            const auto first = std::ranges::find_if(plain, [&](const auto& choice) { return choice.title == Tr(sticks[0]); });
+            assert(first != plain.end() && first != plain.begin() && std::prev(first)->group == Tr("Boutons et joysticks"));
+            for (std::size_t i = 0; i < std::size(sticks); ++i)
+            {
+                const auto& row = *(first + static_cast<std::ptrdiff_t>(i));
+                assert(row.title == Tr(sticks[i]) && row.section == PlaybackSection::Controller &&
+                       row.group == Tr("Manette sans joysticks") && row.selected == 0 && !row.note.empty());
+            }
+            PlaybackPreferences value;
+            for (std::size_t i = 0; i < std::size(sticks); ++i) (first + static_cast<std::ptrdiff_t>(i))->apply(value, 1);
+            // A/B/X/Y and Select + A/B/X/Y as the right stick exclude each
+            // other: the last one turned on stays.
+            assert(value.dpad_as_stick && !value.face_buttons_stick && value.select_face_stick &&
+                   value.select_stick_clicks && value.select_dpad);
+            (first + 1)->apply(value, 1);
+            assert(value.face_buttons_stick && !value.select_face_stick);
+            (first + 1)->apply(value, 0);
+            assert(!value.face_buttons_stick && !value.select_face_stick);
+            assert(std::ranges::none_of(plain, [](const auto& choice) { return choice.section == PlaybackSection::Advanced &&
+                                                                               choice.title.find("A/B/X/Y") != std::string::npos; }));
         }
         // The sensitivities: 25 to 200 %, 100 % at first, the mouse's only
         // with the keyboard and mouse in game.
@@ -201,14 +213,16 @@ int main()
     automatic_mode.height = 720;
     automatic_mode.mbps = 5;
     const auto unknown = PlaybackDisplay(automatic_mode);
-    assert(unknown.height == 1080 && unknown.fps == 60 && unknown.max_bitrate == 25'000'000 &&
+    assert(unknown.height == 1080 && unknown.fps == 30 && unknown.max_bitrate == 25'000'000 &&
            unknown.start_bitrate == unknown.max_bitrate);
     // The automatic mode uses « Qualité maximale » but keeps the low floor.
     assert(unknown.min_bitrate == 4'000'000);
+    // 1080p at 30 FPS by default, even on a 120 Hz screen; 720p at 30 FPS on
+    // a small one.
     SetDeviceDisplay({1964, 120});
-    assert(PlaybackDisplay(automatic_mode).height == 1080 && PlaybackDisplay(automatic_mode).fps == 60);
+    assert(PlaybackDisplay(automatic_mode).height == 1080 && PlaybackDisplay(automatic_mode).fps == 30);
     SetDeviceDisplay({768, 60});
-    assert(PlaybackDisplay(automatic_mode).height == 720);
+    assert(PlaybackDisplay(automatic_mode).height == 720 && PlaybackDisplay(automatic_mode).fps == 30);
     SetDeviceDisplay({2160, 30});
     assert(PlaybackDisplay(automatic_mode).height == 1080 && PlaybackDisplay(automatic_mode).fps == 30);
     // A custom choice keeps its own values whatever the screen.
@@ -316,8 +330,8 @@ int main()
         assert(custom.touch_layout.empty());
     }
     auto changed = rows_settings;
-    row("Images par seconde").apply(changed, 0);
-    assert(!changed.automatic && changed.fps == 30 && changed.height == 1080 && changed.mbps == 25 &&
+    row("Images par seconde").apply(changed, 1);
+    assert(!changed.automatic && changed.fps == 60 && changed.height == 1080 && changed.mbps == 25 &&
            changed.priority == PlaybackPriority::Maximum);
     row("Profil de qualité").apply(changed, 0);
     assert(changed.automatic);
@@ -410,9 +424,11 @@ int main()
     assert(pcm.Render(output) == 0 && pcm.Underruns() == 1);
     pcm.Submit(block);
     assert(pcm.Render(output) == 0 && pcm.Underruns() == 1);
-    // After an underrun, half of the 30 ms target is enough to resume.
+    // After an underrun, half of the 30 ms target is enough to resume, and
+    // playback fades in from the silence instead of clicking back.
     pcm.Submit(block);
-    assert(pcm.Render(output) == output.size() && output.front() == 99);
+    assert(pcm.Render(output) == output.size() && output.front() == 0 && output[1] == 0);
+    assert(output[64] > 0 && output[64] < 99 && output[128] == 99 && output.back() == 99);
 
     for (int i = 0; i < 3; ++i) pcm.Render(output);
     assert(pcm.Underruns() == 2 && pcm.TargetMs() == 50);
@@ -434,7 +450,30 @@ int main()
         assert(pcm.Render(output) == output.size());
     assert(pcm.Underruns() == underruns);
 
-    const auto stable = PlaybackDisplay({1080, 25, PlaybackPriority::Stable});
+    // A long stall then its burst overflows the buffer: playback jumps once
+    // to the newest audio, and both joins are smooth instead of clicking.
+    {
+        audio::PcmBuffer burst(30);
+        for (int i = 0; i < 40; ++i) burst.Submit(block);
+        assert(burst.Dropped() == 6);
+        std::vector<std::int16_t> heard_pcm;
+        assert(burst.Render(output) == output.size());
+        heard_pcm.insert(heard_pcm.end(), output.begin(), output.end());
+        std::array<std::int16_t, 960> other;
+        other.fill(-99);
+        burst.Submit(other);
+        // Only the target and the new packet are left: 40 ms.
+        for (int i = 0; i < 4; ++i)
+        {
+            assert(burst.Render(output) == output.size());
+            heard_pcm.insert(heard_pcm.end(), output.begin(), output.end());
+        }
+        assert(heard_pcm.back() == -99 && burst.Render(output) == 0);
+        for (std::size_t i = 2; i < heard_pcm.size(); ++i)
+            assert(std::abs(heard_pcm[i] - heard_pcm[i - 2]) <= 4);
+    }
+
+    const auto stable =PlaybackDisplay({1080, 25, PlaybackPriority::Stable});
     assert(stable.start_bitrate == 6'500'000 && stable.max_bitrate == 10'000'000);
     const auto automatic = PlaybackDisplay({720, 25, PlaybackPriority::Automatic, 30});
     assert(automatic.start_bitrate == 15'000'000 && automatic.max_bitrate == 25'000'000);

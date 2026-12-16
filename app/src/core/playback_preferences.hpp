@@ -87,6 +87,9 @@ struct PlaybackPreferences
     bool select_stick_clicks = false;
     bool select_dpad = false;
     bool select_face_stick = false;
+    // The other way round: A / B / X / Y push the right stick, and Select +
+    // A / B / X / Y are the buttons. Turning one on turns the other off.
+    bool face_buttons_stick = false;
     // In a game, the keyboard acts as a controller (arrows and ZQSD move,
     // Space is A…), beside a connected controller, which keeps priority; or
     // every key and the mouse go to the game as they are, for the games made

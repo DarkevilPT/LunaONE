@@ -163,6 +163,36 @@ int main()
         const auto result = combos.Update(Pad(kA | kBack), kAll, t0 + 20ms);
         assert(result.state.buttons == (kA | kBack) && !result.right_y);
     }
+    // The face buttons as the right stick: A / B / X / Y push it and never
+    // reach the game; Select + a face button sends that button until it is let
+    // go, and Select itself stays the app's. It wins over Select + A/B/X/Y.
+    {
+        constexpr SelectComboOptions kFace {false, false, true, true};
+        SelectCombos combos;
+        auto result = combos.Update(Pad(kY), kFace, t0);
+        assert(result.state.buttons == 0 && result.right_x == 0 && result.right_y == 1);
+        result = combos.Update(Pad(kY | kB), kFace, t0 + 20ms);
+        assert(result.state.buttons == 0 && result.right_x == 1 && result.right_y == 1);
+        result = combos.Update(Pad(0), kFace, t0 + 40ms);
+        assert(result.state.buttons == 0 && !result.right_x && !result.right_y);
+        combos.Update(Pad(kBack), kFace, t0 + 60ms);
+        result = combos.Update(Pad(kBack | kA), kFace, t0 + 80ms);
+        assert(result.state.buttons == kA && !result.right_x && !result.right_y);
+        // Still A once Select is let go, and Select never reached the game.
+        result = combos.Update(Pad(kA), kFace, t0 + 100ms);
+        assert(result.state.buttons == kA && !result.right_y);
+        result = combos.Update(Pad(kA | kX), kFace, t0 + 120ms);
+        assert(result.state.buttons == kA && result.right_x == -1);
+        result = combos.Update(Pad(0), kFace, t0 + 200ms);
+        assert(result.state.buttons == 0 && !combos.Waiting());
+        // A face button pushing the stick while Select is pressed keeps
+        // pushing it, and a lone Select still reaches the game when held.
+        combos.Update(Pad(kX), kFace, t0 + 300ms);
+        result = combos.Update(Pad(kX | kBack), kFace, t0 + 320ms);
+        assert(!(result.state.buttons & (kX | kBack)) && result.right_x == -1);
+        result = combos.Update(Pad(kX | kBack), kFace, t0 + 800ms);
+        assert(result.state.buttons == kBack && result.right_x == -1);
+    }
     // The right stick pushed all the way, diagonals as far as straight lines,
     // unless the stick itself is pushed further.
     {

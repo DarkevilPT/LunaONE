@@ -721,8 +721,12 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         const auto now = Clock::now();
         if (launching)
         {
-            // B on the launch screen goes back to the library.
-            const bool cancel = (state.buttons & lunanx::input::kB) != 0;
+            // B on the launch screen goes back to the library: the button
+            // marked B, at the bottom on a handheld.
+            const auto menu = lunanx::input::MenuButtons(
+                lunaone::desktop::HandheldFamilyOf(controller) == lunanx::input::ControllerFamily::Nintendo,
+                settings.swap_ab, settings.swap_xy);
+            const bool cancel = (state.buttons & (menu.swap_ab ? lunanx::input::kA : lunanx::input::kB)) != 0;
             if (cancel && !cancel_was_down) leaving = true;
             cancel_was_down = cancel;
             session.SetGamepad({});
@@ -730,7 +734,7 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         else
         {
             if (controller != named && (named = controller))
-                session.SetControllerFamily(lunaone::desktop::ControllerFamilyOf(controller));
+                session.SetControllerFamily(lunaone::desktop::HandheldFamilyOf(controller));
             session.SetControllerConnected(controller != nullptr);
             session.SetGamepad(state);
         }

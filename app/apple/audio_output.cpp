@@ -55,7 +55,11 @@ void AudioOutput::Submit(std::span<const std::uint8_t> packet, std::uint16_t seq
     if (std::any_of(pcm_.data(), pcm_.data() + count, [](std::int16_t sample) { return sample < -4 || sample > 4; }))
         non_silent_.fetch_add(1, std::memory_order_relaxed);
     const auto queued = buffer_.Submit({pcm_.data(), count});
-    if (!running_ && queued >= buffer_.Target())
+    // The queue takes its three buffers at once when it starts: wait until
+    // the target is still there after them. Starting at the bare target left
+    // 10 ms of margin on an iPhone, and the first seconds of every game
+    // clicked with one underrun after another.
+    if (!running_ && queued >= buffer_.Target() + kSamplesPerBuffer * buffers_.size())
     {
         for (auto buffer : buffers_)
             if (const auto error = EnqueueAudio(buffer); error != noErr)

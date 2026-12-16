@@ -7,7 +7,9 @@
 
 #include "playback_support.hpp"
 #include "core/i18n.hpp"
+#include "core/runtime_journal.hpp"
 #include "luna/cookie_jar.hpp"
+#include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
 
 #import <GameController/GameController.h>
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -85,13 +88,15 @@ bool Allowed(const std::string& address)
 @interface LunaSceneView : UIView
 @property(nonatomic, assign) lunanx::ui::LibraryScene* scene;
 @property(nonatomic, weak) LunaSceneController* controller;
+- (UIEdgeInsets)sceneInsets;
 @end
 
 @interface LunaSceneController ()
 - (void)playGame:(const lunanx::luna::LunaClient&)client game:(const lunanx::luna::Game&)game
            ended:(std::function<void(const std::string&)>)ended;
 - (BOOL)imageReady:(const std::string&)address;
-- (UIImage*)cachedImage:(NSString*)address;
+- (UIImage*)image:(NSString*)address size:(CGSize)size radius:(CGFloat)radius fit:(BOOL)fit;
+- (void)drew:(double)milliseconds;
 @property(nonatomic, readonly) LunaSceneView* sceneView;
 @end
 
@@ -135,7 +140,19 @@ class Host final : public lunanx::ui::SceneHost
         if (NSURL* url = [NSURL URLWithString:Text(address)])
             [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
     }
-    void Quit() override {}
+    // « Quitter LunaONE » in the settings: the settings are already saved,
+    // so end once the tap has been handled.
+    void Quit() override
+    {
+        dispatch_async(dispatch_get_main_queue(), ^{ std::exit(0); });
+    }
+    // The region set on the device chooses the account's country at first.
+    std::string DeviceCountry() override
+    {
+        NSString* country = [NSLocale.currentLocale objectForKey:NSLocaleCountryCode];
+        return country.length ? std::string(country.uppercaseString.UTF8String) : std::string();
+    }
+
     std::string SystemStatus() override
     {
         const std::time_t now = std::time(nullptr);
@@ -167,6 +184,10 @@ class Host final : public lunanx::ui::SceneHost
 } // namespace
 
 @implementation LunaSceneView
+{
+    // The space behind the screens, at the view's size.
+    UIImage* _space;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame
 {
@@ -186,20 +207,62 @@ class Host final : public lunanx::ui::SceneHost
     [self setNeedsDisplay];
 }
 
+// What the scene keeps clear of: the notch on the sides in landscape; held
+// upright, the camera at the top and the home bar at the bottom too.
+- (UIEdgeInsets)sceneInsets
+{
+    UIEdgeInsets insets = self.safeAreaInsets;
+    if (self.bounds.size.height <= self.bounds.size.width * 1.15) insets.top = insets.bottom = 0;
+    return insets;
+}
+
+// The starfield behind every screen: violet-black and ninety small white
+// stars, still, so that it costs nothing once made.
+- (UIImage*)spaceOfSize:(CGSize)size
+{
+    if (_space && CGSizeEqualToSize(_space.size, size)) return _space;
+    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = YES;
+    auto renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    _space = [renderer imageWithActions:^(UIGraphicsImageRendererContext*) {
+        const CGFloat w = size.width, h = size.height;
+        [Colour(0xff0b0716) setFill];
+        UIRectFill(CGRectMake(0, 0, w, h));
+        std::uint32_t seed = 0x1A5EC;
+        const auto next = [&seed] {
+            seed = seed * 1664525u + 1013904223u;
+            return static_cast<CGFloat>(seed >> 8) / 16777216.0;
+        };
+        for (int i = 0; i < 90; ++i)
+        {
+            const CGFloat x = next() * w, y = next() * h;
+            const CGFloat radius = (.7 + next() * 1.5) * .5 * (i % 6 == 0 ? 1.6 : 1);
+            const CGFloat alpha = (.35 + .65 * next()) * (i % 7 == 0 ? 220 : 150) / 255;
+            [[UIColor colorWithRed:(i % 5 == 0 ? 225 : 245) / 255.0 green:(i % 5 == 0 ? 215 : 240) / 255.0 blue:1
+                              alpha:alpha] setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x - radius, y - radius, 2 * radius, 2 * radius)] fill];
+        }
+    }];
+    return _space;
+}
+
 - (void)drawRect:(CGRect)rect
 {
     if (!_scene) return;
     auto context = UIGraphicsGetCurrentContext();
     const auto size = self.bounds.size;
-    const auto paints = _scene->Draw(static_cast<float>(size.width - self.safeAreaInsets.left - self.safeAreaInsets.right),
-                                     static_cast<float>(size.height));
+    const auto started = std::chrono::steady_clock::now();
+    const auto insets = [self sceneInsets];
+    const auto paints = _scene->Draw(static_cast<float>(size.width - insets.left - insets.right),
+                                     static_cast<float>(size.height - insets.top - insets.bottom));
     LunaSceneController* controller = _controller;
     // The scene fills the safe area, clear of an iPhone's notch; what spans
     // its whole width (backgrounds, artwork, the dimming under a panel) still
-    // reaches the edges of the screen.
-    const CGFloat left = self.safeAreaInsets.left, right = self.safeAreaInsets.right;
-    const CGFloat sceneWidth = size.width - left - right;
-    CGContextTranslateCTM(context, left, 0);
+    // reaches the edges of the screen, and upright what touches its top or
+    // bottom reaches them too.
+    const CGFloat left = insets.left, right = insets.right, top = insets.top, bottom = insets.bottom;
+    const CGFloat sceneWidth = size.width - left - right, sceneHeight = size.height - top - bottom;
+    CGContextTranslateCTM(context, left, top);
     for (const auto& paint : paints)
     {
         CGRect box = CGRectMake(paint.box.x, paint.box.y, paint.box.w, paint.box.h);
@@ -207,6 +270,12 @@ class Host final : public lunanx::ui::SceneHost
         {
             box.origin.x -= left;
             box.size.width += left + right;
+            if (box.origin.y <= 0.5)
+            {
+                box.origin.y -= top;
+                box.size.height += top;
+            }
+            if (box.origin.y + box.size.height >= sceneHeight - 0.5) box.size.height += bottom;
         }
         switch (paint.kind)
         {
@@ -234,12 +303,13 @@ class Host final : public lunanx::ui::SceneHost
         {
             if (paint.text.empty()) break;
             auto attributes = Attributes(paint.size, paint.font, Colour(paint.color, paint.opacity), paint.align, paint.wrap);
-            const auto measured = Measure(paint.text, paint.size, paint.font, paint.box.w, paint.wrap);
-            const CGFloat height = paint.wrap ? measured.height : FontOf(paint.size, paint.font).lineHeight;
+            // Only wrapped text needs measuring; a line is a font's height.
+            const CGFloat height = paint.wrap ? Measure(paint.text, paint.size, paint.font, paint.box.w, true).height
+                                              : FontOf(paint.size, paint.font).lineHeight;
             const CGFloat top = paint.middle ? box.origin.y + (box.size.height - height) / 2 : box.origin.y;
             CGContextSaveGState(context);
             CGContextClipToRect(context, CGRectInset(box, -2, -2));
-            [Text(paint.text) drawWithRect:CGRectMake(box.origin.x, top, box.size.width, paint.wrap ? measured.height + 2 : height)
+            [Text(paint.text) drawWithRect:CGRectMake(box.origin.x, top, box.size.width, paint.wrap ? height + 2 : height)
                                    options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine
                                 attributes:attributes context:nil];
             CGContextRestoreGState(context);
@@ -247,17 +317,23 @@ class Host final : public lunanx::ui::SceneHost
         }
         case Paint::Kind::Image:
         {
-            UIImage* image = [controller imageReady:paint.text] ? [controller cachedImage:Text(paint.text)] : nil;
+            // Already at the size drawn and rounded: copied, not resampled.
+            UIImage* image = [controller imageReady:paint.text]
+                ? [controller image:Text(paint.text) size:box.size radius:paint.radius fit:paint.fit] : nil;
             if (!image) break;
-            const CGFloat iw = image.size.width, ih = image.size.height;
-            if (iw <= 0 || ih <= 0) break;
-            const CGFloat scale = paint.fit ? std::min(box.size.width / iw, box.size.height / ih)
-                                            : std::max(box.size.width / iw, box.size.height / ih);
-            const CGRect drawn = CGRectMake(box.origin.x + (box.size.width - iw * scale) / 2,
-                                            box.origin.y + (box.size.height - ih * scale) / 2, iw * scale, ih * scale);
+            const CGFloat pixel = self.window.screen.scale ?: UIScreen.mainScreen.scale;
+            const CGPoint at = CGPointMake(std::round((box.origin.x + left) * pixel) / pixel - left,
+                                           std::round((box.origin.y + top) * pixel) / pixel - top);
+            [image drawAtPoint:at blendMode:kCGBlendModeNormal alpha:paint.opacity];
+            break;
+        }
+        case Paint::Kind::Space:
+        {
+            // Made once for this size, then copied: only its part inside the box shows.
+            UIImage* backdrop = [self spaceOfSize:size];
             CGContextSaveGState(context);
-            [Rounded(box, paint.radius) addClip];
-            [image drawInRect:drawn blendMode:kCGBlendModeNormal alpha:paint.opacity];
+            CGContextClipToRect(context, box);
+            [backdrop drawAtPoint:CGPointMake(-left, -top)];
             CGContextRestoreGState(context);
             break;
         }
@@ -362,6 +438,7 @@ class Host final : public lunanx::ui::SceneHost
         }
         }
     }
+    [controller drew:std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count()];
 }
 @end
 
@@ -372,9 +449,18 @@ class Host final : public lunanx::ui::SceneHost
     std::unique_ptr<lunanx::ui::LibraryScene> _scene;
     LunaSceneView* _view;
     CADisplayLink* _ticker;
-    NSMutableDictionary<NSString*, id>* _images;
-    NSMutableSet<NSString*>* _requested;
-    NSURLSession* _artwork;
+    // Pictures decoded, those at the size drawn, those on their way and
+    // those that failed. The caches give memory back on their own: a wall
+    // of hundreds of covers keeps only what was seen lately.
+    NSCache<NSString*, UIImage*>* _images;
+    NSCache<NSString*, UIImage*>* _sized;
+    NSMutableSet<NSString*>* _pending;
+    NSMutableSet<NSString*>* _failed;
+    NSOperationQueue* _artworkQueue;
+    // How long frames take to draw, written to the journal now and then.
+    int _frames;
+    double _frameTotal, _frameLongest;
+    int _frameSlow;
     CGPoint _lastPan;
     CGFloat _panRows;
     BOOL _playing;
@@ -386,12 +472,16 @@ class Host final : public lunanx::ui::SceneHost
     if ((self = [super initWithNibName:nil bundle:nil]))
     {
         _storageError = [error copy];
-        _images = [NSMutableDictionary dictionary];
-        _requested = [NSMutableSet set];
-        auto configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-        configuration.timeoutIntervalForRequest = 15;
-        configuration.HTTPAdditionalHeaders = @{@"User-Agent" : @"LunaONE"};
-        _artwork = [NSURLSession sessionWithConfiguration:configuration];
+        _images = [NSCache new];
+        _images.totalCostLimit = 96 << 20;
+        _sized = [NSCache new];
+        _sized.totalCostLimit = 64 << 20;
+        _pending = [NSMutableSet set];
+        _failed = [NSMutableSet set];
+        // Four pictures at once, off the interface thread.
+        _artworkQueue = [NSOperationQueue new];
+        _artworkQueue.maxConcurrentOperationCount = 4;
+        _artworkQueue.qualityOfService = NSQualityOfServiceUserInitiated;
     }
     return self;
 }
@@ -477,10 +567,10 @@ class Host final : public lunanx::ui::SceneHost
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 
-// The screen is drawn for landscape: an iPhone stays on its side, an iPad turns freely.
+// The library turns with the device: upright too (games stay on their side).
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations
 {
-    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone ? UIInterfaceOrientationMaskLandscape
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone ? UIInterfaceOrientationMaskAllButUpsideDown
                                                                                   : UIInterfaceOrientationMaskAll;
 }
 
@@ -496,23 +586,28 @@ class Host final : public lunanx::ui::SceneHost
 {
     if (_playing || tap.state != UIGestureRecognizerStateEnded) return;
     const auto point = [tap locationInView:_view];
-    _scene->Click(static_cast<float>(point.x - _view.safeAreaInsets.left), static_cast<float>(point.y), 1);
+    const auto insets = [_view sceneInsets];
+    _scene->Click(static_cast<float>(point.x - insets.left), static_cast<float>(point.y - insets.top), 1);
 }
 
-// Covers follow the finger; lists and settings move a row for each step.
+// The wall of covers follows the finger up and down and, let go, carries
+// on; lists and settings move a row for each step.
 - (void)panned:(UIPanGestureRecognizer*)pan
 {
     if (_playing) return;
     const auto translation = [pan translationInView:_view];
+    const bool lists = _scene->PanelOpen() || _scene->SettingsOpen();
     if (pan.state == UIGestureRecognizerStateBegan)
     {
         _lastPan = CGPointZero;
         _panRows = 0;
+        // A finger put down stops a wall still moving.
+        if (!lists) _scene->Wheel(0, 0);
     }
     if (pan.state != UIGestureRecognizerStateChanged && pan.state != UIGestureRecognizerStateEnded) return;
-    const CGFloat dx = translation.x - _lastPan.x, dy = translation.y - _lastPan.y;
+    const CGFloat dy = translation.y - _lastPan.y;
     _lastPan = translation;
-    if (_scene->PanelOpen() || _scene->SettingsOpen())
+    if (lists)
     {
         constexpr CGFloat step = 36;
         _panRows += dy;
@@ -524,8 +619,9 @@ class Host final : public lunanx::ui::SceneHost
         }
         return;
     }
-    if (std::abs(dx) > 0)
-        _scene->Wheel(static_cast<float>(dx), 0);
+    if (std::abs(dy) > 0) _scene->Wheel(0, static_cast<float>(dy));
+    if (pan.state == UIGestureRecognizerStateEnded)
+        _scene->Fling(0, static_cast<float>([pan velocityInView:_view].y));
 }
 
 // A hardware keyboard: arrows, Enter, Esc, Delete and typed text.
@@ -597,51 +693,104 @@ class Host final : public lunanx::ui::SceneHost
         LunaSceneController* strongSelf = weakSelf;
         if (!strongSelf) return;
         strongSelf->_playing = NO;
+        strongSelf->_artworkQueue.suspended = NO;
+        strongSelf->_ticker.paused = NO;
         [strongSelf becomeFirstResponder];
         (*finished)(std::string());
         [strongSelf->_view setNeedsDisplay];
     };
     _playing = YES;
+    // While a game plays, no cover is fetched or decoded and the library
+    // draws nothing: the stream has the device to itself.
+    _artworkQueue.suspended = YES;
+    _ticker.paused = YES;
     [self presentViewController:player animated:YES completion:nil];
 }
 
 - (BOOL)imageReady:(const std::string&)address
 {
     NSString* key = Text(address);
-    id cached = _images[key];
-    if (cached) return [cached isKindOfClass:UIImage.class];
-    if (address == "lunaone:logo")
+    if ([_images objectForKey:key]) return YES;
+    if (address == "lunaone:logo" || address == "lunaone:mark")
     {
-        UIImage* logo = [UIImage imageNamed:@"LunaONE"];
-        _images[key] = logo ?: (id)NSNull.null;
+        // The app's icon, or the white logo alone (loading, sign-in).
+        UIImage* logo = [UIImage imageNamed:address == "lunaone:mark" ? @"LunaONEMark" : @"LunaONE"];
+        if (logo) [_images setObject:logo forKey:key];
         return logo != nil;
     }
-    if ([_requested containsObject:key]) return NO;
-    [_requested addObject:key];
+    if ([_pending containsObject:key] || [_failed containsObject:key]) return NO;
     NSURL* url = Allowed(address) ? [NSURL URLWithString:key] : nil;
     if (!url)
     {
-        _images[key] = NSNull.null;
+        [_failed addObject:key];
         return NO;
     }
+    [_pending addObject:key];
     __weak LunaSceneController* weakSelf = self;
-    [[_artwork dataTaskWithURL:url completionHandler:^(NSData* data, NSURLResponse*, NSError*) {
-        // Decoded here, off the interface thread, so that scrolling stays smooth.
-        UIImage* image = data.length && data.length < 8 * 1024 * 1024 ? [UIImage imageWithData:data] : nil;
+    const std::string source = address;
+    [_artworkQueue addOperationWithBlock:^{
+        // From the disk cache, or downloaded and kept there; decoded here, off
+        // the interface thread, so that scrolling stays smooth.
+        const std::string bytes = lunanx::ui::ImageBytes(source);
+        NSData* data = bytes.empty() ? nil : [NSData dataWithBytes:bytes.data() length:bytes.size()];
+        UIImage* image = data ? [UIImage imageWithData:data] : nil;
+        if (data && !image) lunanx::ui::ForgetImage(source);
         UIImage* ready = image.imageByPreparingForDisplay ?: image;
         dispatch_async(dispatch_get_main_queue(), ^{
             LunaSceneController* strongSelf = weakSelf;
             if (!strongSelf) return;
-            strongSelf->_images[key] = ready ?: (id)NSNull.null;
+            [strongSelf->_pending removeObject:key];
+            if (ready)
+            {
+                const CGSize pixels = CGSizeMake(ready.size.width * ready.scale, ready.size.height * ready.scale);
+                [strongSelf->_images setObject:ready forKey:key cost:static_cast<NSUInteger>(pixels.width * pixels.height * 4)];
+            }
+            else
+                [strongSelf->_failed addObject:key];
             [strongSelf->_view setNeedsDisplay];
         });
-    }] resume];
+    }];
     return NO;
 }
 
-- (UIImage*)cachedImage:(NSString*)address
+// A picture at the size it is drawn, its corners cut, made once: the wall
+// then copies pixels instead of resampling every cover on every frame.
+- (UIImage*)image:(NSString*)address size:(CGSize)size radius:(CGFloat)radius fit:(BOOL)fit
 {
-    id cached = _images[address];
-    return [cached isKindOfClass:UIImage.class] ? cached : nil;
+    UIImage* image = [_images objectForKey:address];
+    const CGSize box = CGSizeMake(std::round(size.width), std::round(size.height));
+    if (!image || box.width < 1 || box.height < 1 || image.size.width <= 0 || image.size.height <= 0) return nil;
+    NSString* key = [NSString stringWithFormat:@"%@|%.0f|%.0f|%.1f|%d", address, box.width, box.height, radius, fit];
+    if (UIImage* ready = [_sized objectForKey:key]) return ready;
+    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = NO;
+    auto renderer = [[UIGraphicsImageRenderer alloc] initWithSize:box format:format];
+    UIImage* ready = [renderer imageWithActions:^(UIGraphicsImageRendererContext* drawing) {
+        const CGFloat iw = image.size.width, ih = image.size.height;
+        const CGFloat scale = fit ? std::min(box.width / iw, box.height / ih) : std::max(box.width / iw, box.height / ih);
+        const CGRect drawn = CGRectMake((box.width - iw * scale) / 2, (box.height - ih * scale) / 2, iw * scale, ih * scale);
+        CGContextSetInterpolationQuality(drawing.CGContext, kCGInterpolationHigh);
+        [Rounded(CGRectMake(0, 0, box.width, box.height), radius) addClip];
+        [image drawInRect:drawn];
+    }];
+    const CGFloat pixel = format.scale;
+    [_sized setObject:ready forKey:key cost:static_cast<NSUInteger>(box.width * box.height * pixel * pixel * 4)];
+    return ready;
 }
+
+- (void)drew:(double)milliseconds
+{
+    ++_frames;
+    _frameTotal += milliseconds;
+    _frameLongest = std::max(_frameLongest, milliseconds);
+    if (milliseconds > 16.7) ++_frameSlow;
+    if (_frames < 600) return;
+    char detail[128];
+    std::snprintf(detail, sizeof(detail), "frames=%d;average_ms=%.1f;longest_ms=%.1f;over_16ms=%d", _frames,
+                  _frameTotal / _frames, _frameLongest, _frameSlow);
+    lunanx::LogRuntimeEvent("ui", "library_frames", detail);
+    _frames = _frameSlow = 0;
+    _frameTotal = _frameLongest = 0;
+}
+
 @end

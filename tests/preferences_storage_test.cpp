@@ -83,6 +83,13 @@ int main()
            !LoadPlaybackPreferences().select_stick_clicks);
     loaded.select_dpad = false;
     assert(SavePlaybackPreferences(loaded) && !LoadPlaybackPreferences().select_dpad);
+    // The face buttons as the right stick, off until chosen.
+    assert(!LoadPlaybackPreferences().face_buttons_stick);
+    loaded.face_buttons_stick = true;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().face_buttons_stick &&
+           !LoadPlaybackPreferences().select_face_stick);
+    loaded.face_buttons_stick = false;
+    assert(SavePlaybackPreferences(loaded) && !LoadPlaybackPreferences().face_buttons_stick);
     // The « ABC » button of the on-screen controller, shown unless hidden.
     assert(LoadPlaybackPreferences().keyboard_button);
     loaded.keyboard_button = false;
@@ -130,7 +137,7 @@ int main()
         std::getline(in, first);
         std::getline(in, second);
         in.close();
-        const auto suffix = std::string(" 1 100 100 100 100 50 100 0 0 0");
+        const auto suffix = std::string(" 1 100 100 100 100 50 100 0 0 0 0");
         assert(second.size() > suffix.size() && second.ends_with(suffix));
         std::ofstream out(directory / "playback_preferences.txt");
         out << first << '\n' << second.substr(0, second.size() - suffix.size()) << '\n';
@@ -166,6 +173,20 @@ int main()
            loaded.keyboard_y == 35 && loaded.stick_sensitivity == 100);
     loaded.keyboard_size = 35;
     assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().keyboard_size == 60);
+    // A file from V1.8 (nothing after the Select combinations): the face
+    // buttons as the stick off, the rest kept.
+    {
+        std::ifstream in(directory / "playback_preferences.txt");
+        std::string first, second;
+        std::getline(in, first);
+        std::getline(in, second);
+        in.close();
+        const auto suffix = std::string(" 0");
+        assert(second.ends_with(" 60 40 0 35 0 0 0" + suffix));
+        std::ofstream out(directory / "playback_preferences.txt");
+        out << first << '\n' << second.substr(0, second.size() - suffix.size()) << '\n';
+    }
+    assert(LoadPlaybackPreferences().keyboard_y == 35 && !LoadPlaybackPreferences().face_buttons_stick);
     // A file from V1.7 (nothing after the keyboard's place): the Select
     // combinations off, the rest kept.
     {

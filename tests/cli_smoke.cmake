@@ -23,8 +23,8 @@ check_cli(1 "No saved Amazon device" catalog)
 check_cli(1 "No saved Amazon device" catalog --all)
 check_cli(1 "No saved Amazon device" search "Alan Wake 2")
 check_cli(2 "Usage: lunaone" search)
-# A new installation follows the device: 1080p and the Maximum mode on a Mac.
-check_cli(0 "Automatic · 1080p.*25 Mbps.*Maximum quality.*60 FPS" settings)
+# A new installation follows the device: 1080p at 30 FPS and the Maximum mode.
+check_cli(0 "Automatic · 1080p.*25 Mbps.*Maximum quality.*30 FPS" settings)
 check_cli(0 "1080p.*25 Mbps.*Maximum quality.*60 FPS" settings 1080 25 max 60)
 check_cli(2 "Choose auto, stable or max" settings 1080 25 clear 60)
 check_cli(0 "1080p.*15 Mbps.*Stable.*30 FPS" settings 1080 15 smooth 30)

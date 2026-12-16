@@ -699,6 +699,14 @@ void LoseFocus(Presentation& player)
     Capture(player, false);
 }
 
+// A and B as LunaONE's own screens read them: by the letters on the pad.
+lunanx::input::ControllerOptions MenuButtons(lunanx::input::ControllerFamily family)
+{
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    return lunanx::input::MenuButtons(family == lunanx::input::ControllerFamily::Nintendo, preferences.swap_ab,
+                                      preferences.swap_xy);
+}
+
 // « Oui » leaves, « Non » (the default) stays on the launch screen.
 void ConfirmCancel(Presentation& player)
 {
@@ -708,7 +716,8 @@ void ConfirmCancel(Presentation& player)
         GTK_BUTTONS_NONE, "%s", lunanx::Tr("Annuler le lancement du jeu").c_str());
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s",
         (lunanx::Tr("Êtes-vous sûr ?") + "\n\n" + lunanx::TrFormat("{} : Oui    {} : Non",
-            {PadButtonName(player.family, PadButton::A), PadButtonName(player.family, PadButton::B)})).c_str());
+            {PadButtonName(player.family, MenuButtons(player.family).swap_ab ? PadButton::B : PadButton::A),
+             PadButtonName(player.family, MenuButtons(player.family).swap_ab ? PadButton::A : PadButton::B)})).c_str());
     gtk_dialog_add_button(GTK_DIALOG(dialog), lunanx::Tr("Non").c_str(), GTK_RESPONSE_NO);
     gtk_dialog_add_button(GTK_DIALOG(dialog), lunanx::Tr("Oui").c_str(), GTK_RESPONSE_YES);
     gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_NO);
@@ -754,7 +763,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
     gtk_container_add(GTK_CONTAINER(window), overlay);
     auto canvas = gtk_drawing_area_new();
     gtk_container_add(GTK_CONTAINER(overlay), canvas);
-    auto logo = gtk_image_new_from_icon_name("lunaone", GTK_ICON_SIZE_DIALOG);
+    auto logo = gtk_image_new();
     if (auto image = gdk_pixbuf_new_from_file_at_scale(LogoPath().c_str(), 46, 46, TRUE, nullptr))
     {
         gtk_image_set_from_pixbuf(GTK_IMAGE(logo), image);
@@ -1119,7 +1128,9 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui
             // and B Non. The GTK timer acts on it.
             if (state.launching.load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
-                state.launch_answer = (pressed & lunanx::input::kA) ? 1 : 2;
+                state.launch_answer =
+                    (lunanx::input::MenuPressed(static_cast<std::uint16_t>(pressed), MenuButtons(state.family)) &
+                     lunanx::input::kA) ? 1 : 2;
             state.family = input.Family();
             if (input.Connected()) session.SetControllerFamily(input.Family());
             session.SetControllerConnected(input.Connected());

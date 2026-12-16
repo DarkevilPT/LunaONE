@@ -125,6 +125,12 @@ class LunaStreamSession
     void Stream(Connection& connection);
     bool Wait(std::chrono::milliseconds delay) const;
     void Report(const std::string& status) const;
+    // A/B and X/Y on the purple keyboard: by the letters on the pad.
+    input::ControllerOptions KeyboardButtons() const
+    {
+        const bool nintendo = static_cast<input::ControllerFamily>(family_.load()) == input::ControllerFamily::Nintendo;
+        return input::MenuButtons(nintendo, preferences_.swap_ab, preferences_.swap_xy);
+    }
 
     const luna::LunaClient& client_;
     luna::Game game_;

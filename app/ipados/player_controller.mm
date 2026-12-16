@@ -263,7 +263,9 @@ struct Playback
     _hud.hidden = YES;
     [self.view addSubview:_hud];
 
-    _launchLogo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"LunaONE.png"]];
+    // The white logo of the start screen, without the icon's square.
+    _launchLogo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"LunaONEMark"]];
+    _launchLogo.contentMode = UIViewContentModeScaleAspectFit;
     _launchLogo.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_launchLogo];
     auto cover = [UIImageView new];
@@ -315,8 +317,8 @@ struct Playback
     [NSLayoutConstraint activateConstraints:@[
         [_launchLogo.topAnchor constraintEqualToAnchor:safe.topAnchor constant:15],
         [_launchLogo.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-        [_launchLogo.widthAnchor constraintEqualToConstant:43],
-        [_launchLogo.heightAnchor constraintEqualToConstant:43],
+        [_launchLogo.widthAnchor constraintEqualToConstant:116],
+        [_launchLogo.heightAnchor constraintEqualToConstant:116 * 232 / 612.0],
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:18],
         [_hud.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
         [_statusPanel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
@@ -640,6 +642,20 @@ struct Playback
 
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+
+// Games are wide: an iPhone shows them on its side, even when the library
+// was held upright.
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations
+{
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone ? UIInterfaceOrientationMaskLandscape
+                                                                                  : UIInterfaceOrientationMaskAll;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation
+{
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone
+        ? UIInterfaceOrientationLandscapeRight : [super preferredInterfaceOrientationForPresentation];
+}
 
 - (void)closePlayer
 {

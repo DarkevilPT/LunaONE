@@ -113,59 +113,11 @@ public final class MainActivity extends Activity {
     private static native void nativeLog(String event, String detail);
     private static native String[] nativeExploredCatalog(int section);
 
-    // The activity on screen, for the native exploration thread.
+    // The activity on screen.
     private static volatile MainActivity current;
-    private long lastExplored;
-    // A refresh is scheduled; games were found that the screen does not show yet.
-    private boolean exploredPending, exploredWaiting;
 
-    // Called by the native exploration thread when Luna's linked pages added games.
-    private static void catalogGrown() {
-        MainActivity activity = current;
-        if (activity != null) activity.runOnUiThread(() -> {
-            activity.exploredWaiting = true;
-            activity.scheduleExplored();
-        });
-    }
-
-    // « Tous les jeux » grows at most every 8 s, so that focus does not jump while browsing.
-    private void scheduleExplored() {
-        if (exploredPending || destroyed) return;
-        exploredPending = true;
-        long wait = Math.max(0, lastExplored + 8000 - System.currentTimeMillis());
-        getWindow().getDecorView().postDelayed(this::refreshExplored, wait);
-    }
-
-    private boolean showingAllGames() {
-        return screen == Screen.CATALOG && active == null && section == ALL_GAMES && searchText.isEmpty() &&
-            settingsScreen == null && catalog != null;
-    }
-
-    private void refreshExplored() {
-        exploredPending = false;
-        lastExplored = System.currentTimeMillis();
-        // Found during a game or another section: shown on the next return to « Tous les jeux ».
-        if (!showingAllGames()) return;
-        exploredWaiting = false;
-        ENGINE.execute(() -> {
-            String[] items;
-            try { items = nativeExploredCatalog(ALL_GAMES); }
-            catch (RuntimeException failure) { items = null; }
-            String[] result = items;
-            runOnUiThread(() -> {
-                if (result == null || !showingAllGames()) return;
-                String title = selectedGame < catalog.games.size() ? catalog.games.get(selectedGame).title() : "";
-                LibraryScreen.Content grown = new LibraryScreen.Content(result);
-                if (grown.games.size() <= catalog.games.size()) return;
-                catalog = grown;
-                for (int i = 0; i < catalog.games.size(); i++)
-                    if (catalog.games.get(i).title().equals(title)) selectedGame = i;
-                showCatalog("");
-            });
-        });
-    }
-
-    private static final int ALL_GAMES = 2;
+    // Called by the old catalog's exploration thread, which the library screen no longer starts.
+    private static void catalogGrown() {}
 
     // Called by JNI for explicit decoder choices on Android 10 and later.
     private static String findAvcDecoder(int preference, int width, int height) {
@@ -183,9 +135,9 @@ public final class MainActivity extends Activity {
         return null;
     }
 
-    private enum Screen { LOGIN, CATALOG, PLAYER }
-    private interface Operation { String[] run(Job job); }
+    private enum Screen { SCENE, PLAYER }
 
+    // A game being opened: the player's status, rates and end.
     private final class Job {
         volatile boolean cancelled;
         private final Screen screen;
@@ -195,36 +147,24 @@ public final class MainActivity extends Activity {
         public void onStatus(String message) {
             runOnUiThread(() -> {
                 if (active != this || cancelled || destroyed) return;
-                if (screen == Screen.LOGIN && codePanel != null) showCodePanel(false);
                 setStatus(message);
             });
         }
 
         public void onMetrics(String rates) {
             runOnUiThread(() -> {
-                if (active != this || cancelled || destroyed ||
+                if (active != this || cancelled || destroyed || hud == null ||
                     (loadingScreen != null && loadingScreen.getVisibility() == View.VISIBLE)) return;
                 hud.setText(rates.isEmpty() ? "" : rates + connectionAndBattery());
                 hud.setVisibility(rates.isEmpty() ? View.GONE : View.VISIBLE);
             });
         }
 
-        public void onCode(String code, String url) {
-            runOnUiThread(() -> {
-                if (active != this || cancelled || destroyed) return;
-                deviceCode = code;
-                verificationUrl = url;
-                codeValue.setText(code);
-                showQr(url);
-                if (verificationAddress != null) verificationAddress.setText(url);
-                showCodePanel(true);
-                setStatus("Confirme ce code sur Amazon, puis reviens dans LunaONE.");
-            });
-        }
+        // The sign-in code: the library screen shows it itself.
+        public void onCode(String code, String url) {}
     }
 
-    private final ArrayList<View> actions = new ArrayList<>();
-    private Screen screen = Screen.LOGIN;
+    private Screen screen = Screen.SCENE;
     private Job active;
     private boolean destroyed;
     private WifiManager.WifiLock wifiLock;
@@ -316,40 +256,12 @@ public final class MainActivity extends Activity {
     private android.animation.ValueAnimator loadingPulse;
     private int loadingStage;
     private boolean leftTriggerKey, rightTriggerKey;
-    // View + Menu in the catalog: both held, then let go.
-    private boolean chordView, chordMenu, chordHeld;
-    // The search over the catalog: a card at the top, the purple keyboard
-    // below, and the controller as the keyboard reads it.
-    private FrameLayout searchOverlay;
-    private TextView searchLine;
-    private String searchShown;
-    private int searchButtons, searchHat, searchLeft, searchRight, searchX, searchY;
-    private final Runnable searchFrame = new Runnable() {
-        @Override public void run() {
-            if (searchOverlay == null) return;
-            searchTick();
-            if (searchOverlay != null) searchOverlay.postOnAnimation(this);
-        }
-    };
     private int controllerVendor;
-    // Bit 1: A and B swapped, also in LunaONE's own screens.
-    private int controllerOptions = -1;
-    private SettingsScreen settingsScreen;
-    private boolean savedDevice;
     private boolean tv;
-    private String[] markets = new String[0];
-    private LibraryScreen.Content catalog;
-    private LibraryScreen library;
-    private String deviceCode = "", verificationUrl = "", searchText = "";
-    private int marketIndex;
-    private int selectedGame;
-    private int section = ALL_GAMES;
     private int gamepadId = -1, buttons, hatButtons, left, right, lx, ly, rx, ry;
-    private TextView status, codeValue, verificationAddress, hud;
-    private ImageView codeQr;
-    private LinearLayout body, codePanel, stepsPanel;
-    private Button cancel;
-    private View preferredFocus;
+    private TextView status, hud;
+    // The library screen shared with the iPhone, the Mac, Windows, Linux and KNULLI.
+    private SceneView scene;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -362,14 +274,38 @@ public final class MainActivity extends Activity {
             TvUi.textScale = nativeTextSize() / 100f;
             TouchGamepadView.nativeSetTouchScreen(touchScreen());
             reportDisplay();
-            markets = nativeMarkets();
-            for (int i = 0; i < markets.length; i += 2)
-                if (markets[i].equals("fr")) marketIndex = i / 2;
-            savedDevice = nativeHasRegistration();
-            showLogin("");
-            if (savedDevice) begin("Chargement du catalogue Luna…", job -> nativeRestore());
         } catch (RuntimeException error) {
-            showLogin(error.getMessage());
+            // The library screen says what fails when it signs in.
+        }
+        scene = new SceneView(this, new SceneView.Owner() {
+            @Override public void play(String title, String cover) { startPlayer(title, cover); }
+            @Override public void installUpdate() { MainActivity.this.installUpdate(); }
+            @Override public void openUrl(String address) { openAddress(address); }
+            @Override public void quit() { finish(); }
+            @Override public String status() {
+                String clock = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                    .format(new java.util.Date());
+                try { return clock + connectionAndBattery(); }
+                catch (RuntimeException unavailable) { return clock; }
+            }
+        });
+        showScene();
+        // A phone's text 20 % larger, as on the iPhone; a tablet or a TV is large enough.
+        boolean phone = !tv && getResources().getConfiguration().smallestScreenWidthDp < 600;
+        SceneView.nativeCreate(touchScreen(), tv, phone ? 1.2f : 1f, Build.VERSION.SDK_INT >= 29);
+    }
+
+    private void showScene() {
+        screen = Screen.SCENE;
+        setContentView(scene);
+        scene.requestFocus();
+    }
+
+    private void openAddress(String address) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)));
+        } catch (ActivityNotFoundException ignored) {
+            // No browser, as on some TVs.
         }
     }
 
@@ -422,15 +358,17 @@ public final class MainActivity extends Activity {
         holdWifi(false);
         stopLoadingPulse();
         if (active != null) active.cancelled = true;
+        if (scene != null) scene.stopTicking();
+        // Turned or resized, the activity comes back with the same library.
+        if (isFinishing()) SceneView.nativeDestroy();
         super.onDestroy();
     }
 
     @Override public void onBackPressed() {
         if (screen == Screen.PLAYER) stopPlayer();
-        else if (active != null) cancelJob();
-        else if (screen == Screen.CATALOG && !searchText.isEmpty()) openCatalog(section, false);
         else super.onBackPressed();
     }
+
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
@@ -444,586 +382,6 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    private Button button(String label, boolean primary, Runnable action) {
-        Button view = new Button(this);
-        view.setText(t(label));
-        view.setAllCaps(false);
-        if (tv) TvUi.focusable(view);
-        TvUi.button(view, primary, getResources().getDisplayMetrics().density);
-        view.setTextSize((tv ? 17 : 15) * TvUi.textScale);
-        view.setOnClickListener(v -> action.run());
-        return view;
-    }
-
-    private Button action(String label, boolean primary, Runnable operation) {
-        Button view = button(label, primary, operation);
-        actions.add(view);
-        return view;
-    }
-
-    private void base(String subtitle) {
-        actions.clear();
-        codePanel = null;
-        stepsPanel = null;
-        verificationAddress = null;
-        preferredFocus = null;
-        body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setBackground(backdrop());
-        if (tv) {
-            // A 960 × 540 dp page, scaled to fit inside the TV's safe area:
-            // it never leaves the picture, even on a TV that crops its edges.
-            body.setPadding(dp(28), dp(22), dp(28), dp(18));
-            FitFrame frame = new FitFrame(this, dp(960), dp(540));
-            frame.setBackgroundColor(BACKGROUND);
-            frame.addView(body);
-            setContentView(frame);
-        } else {
-            body.setOnApplyWindowInsetsListener((view, insets) -> {
-                int horizontal = dp(20);
-                int[] safe = TvUi.safeInsets(insets);
-                view.setPadding(horizontal + safe[0], dp(16) + safe[1], horizontal + safe[2], dp(10) + safe[3]);
-                return insets;
-            });
-            // Status/navigation bar insets are routed into catalog margins on Android 15+.
-            // The page scrolls when it is taller than the screen: a small phone,
-            // a phone on its side, or a car screen.
-            ScrollView scroll = new ScrollView(this);
-            scroll.setFillViewport(true);
-            scroll.setBackgroundColor(BACKGROUND);
-            scroll.addView(body, new FrameLayout.LayoutParams(-1, -2));
-            setContentView(scroll);
-            body.requestApplyInsets();
-        }
-        // The library's header: logo and name, the clock and connection, the
-        // settings, then the menu with the sign-in selected, as on Google TV.
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.luna_icon);
-        logo.setBackground(TvUi.shape(CARD, dp(12), 0, 0));
-        logo.setClipToOutline(true);
-        int logoSize = dp(tv ? 40 : 38);
-        LinearLayout.LayoutParams logoLayout = new LinearLayout.LayoutParams(logoSize, logoSize);
-        logoLayout.rightMargin = dp(10);
-        header.addView(logo, logoLayout);
-        TextView title = text("LunaONE", tv ? 22 : 20, INK);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        String clock = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date());
-        TextView system = text(clock + connectionAndBattery(), tv ? 14 : 13, INK);
-        system.setGravity(Gravity.CENTER);
-        system.setPadding(dp(18), dp(8), dp(18), dp(8));
-        system.setBackground(TvUi.shape(CARD, dp(20), Math.max(1, dp(1)), CARD_EDGE));
-        LinearLayout.LayoutParams systemLayout = new LinearLayout.LayoutParams(-2, -2);
-        systemLayout.rightMargin = dp(18);
-        header.addView(system, systemLayout);
-        header.addView(menuItem("settings", t("Réglages"), false, this::videoSettings));
-        body.addView(header);
-        LinearLayout menu = new LinearLayout(this);
-        menu.addView(menuItem("account", t("Connexion"), true, null));
-        LinearLayout.LayoutParams menuLayout = new LinearLayout.LayoutParams(-2, -2);
-        menuLayout.topMargin = dp(4);
-        body.addView(menu, menuLayout);
-
-        // The section heading: a violet accent, the section, then what LunaONE is.
-        LinearLayout heading = new LinearLayout(this);
-        heading.setGravity(Gravity.CENTER_VERTICAL);
-        View accent = new View(this);
-        accent.setBackground(TvUi.shape(ACCENT, dp(2), 0, 0));
-        LinearLayout.LayoutParams accentLayout = new LinearLayout.LayoutParams(dp(4), dp(18));
-        accentLayout.rightMargin = dp(12);
-        heading.addView(accent, accentLayout);
-        TextView section = text(t(subtitle), tv ? 18 : 17, INK);
-        section.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.addView(section);
-        TextView tagline = text(t("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), tv ? 14 : 13, MUTED);
-        tagline.setPadding(dp(12), 0, 0, 0);
-        heading.addView(tagline, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams headingLayout = new LinearLayout.LayoutParams(-1, -2);
-        headingLayout.topMargin = dp(10);
-        headingLayout.bottomMargin = dp(tv ? 14 : 12);
-        body.addView(heading, headingLayout);
-    }
-
-    // A disc with its icon and caption, as in the library's menu. The sign-in
-    // is selected; the settings open on a tap (a controller reaches them
-    // through the form's Réglages button).
-    private View menuItem(String icon, String caption, boolean selected, Runnable action) {
-        LinearLayout item = new LinearLayout(this);
-        item.setOrientation(LinearLayout.VERTICAL);
-        item.setGravity(Gravity.CENTER_HORIZONTAL);
-        item.setPadding(dp(6), 0, dp(6), 0);
-        int diameter = dp(tv ? 40 : 38);
-        FrameLayout disc = new FrameLayout(this);
-        disc.setBackground(TvUi.shape(CARD, diameter / 2, dp(selected ? 2 : 1), selected ? ACCENT : 0x867d718e));
-        LineIcon glyph = new LineIcon(this, icon, INK);
-        FrameLayout.LayoutParams glyphLayout = new FrameLayout.LayoutParams(diameter / 2, diameter / 2, Gravity.CENTER);
-        disc.addView(glyph, glyphLayout);
-        item.addView(disc, new LinearLayout.LayoutParams(diameter, diameter));
-        TextView label = text(caption, tv ? 12 : 12, selected ? ACCENT : INK);
-        label.setTypeface(Typeface.DEFAULT_BOLD);
-        label.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams labelLayout = new LinearLayout.LayoutParams(-2, -2);
-        labelLayout.topMargin = dp(3);
-        item.addView(label, labelLayout);
-        if (action != null) {
-            item.setClickable(true);
-            item.setFocusable(false);
-            item.setContentDescription(caption);
-            item.setOnClickListener(view -> action.run());
-        }
-        return item;
-    }
-
-    // The library's background: night colours under its shade.
-    private Drawable backdrop() {
-        GradientDrawable base = new GradientDrawable();
-        base.setColor(BACKGROUND);
-        GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xbd110f1d, 0x55100d1c, 0x28100c17, 0xd8090612, 0xff090611});
-        return new LayerDrawable(new Drawable[]{base, shade});
-    }
-
-    private GradientDrawable card() {
-        return TvUi.shape(CARD, dp(20), Math.max(1, dp(1)), CARD_EDGE);
-    }
-
-    // The steps panel stands where the code appears once there is one.
-    private void showCodePanel(boolean visible) {
-        if (codePanel != null) codePanel.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (stepsPanel != null) stepsPanel.setVisibility(visible ? View.GONE : View.VISIBLE);
-        if (visible && !tv && codePanel != null) {
-            // On a phone, scroll the new code into view.
-            LinearLayout panel = codePanel;
-            panel.post(() -> panel.requestRectangleOnScreen(new Rect(0, 0, panel.getWidth(), panel.getHeight())));
-        }
-    }
-
-    private void footer(String message) {
-        status = text(t(message), tv ? 17 : 14, MUTED);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        status.setPadding(0, dp(8), 0, 0);
-        body.addView(status);
-        cancel = button("Annuler", false, this::cancelJob);
-        cancel.setVisibility(View.GONE);
-        body.addView(cancel, new LinearLayout.LayoutParams(tv ? -2 : -1, -2));
-    }
-
-    private void showLogin(String message) {
-        screen = Screen.LOGIN;
-        base("Connexion Amazon");
-        // The form, on a frosted card: on the left on a TV, first on a phone.
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setBackground(card());
-        form.setPadding(dp(tv ? 22 : 16), dp(tv ? 16 : 12), dp(tv ? 22 : 16), dp(tv ? 18 : 14));
-        LinearLayout panels = null;
-        if (tv) {
-            panels = new LinearLayout(this);
-            body.addView(panels, new LinearLayout.LayoutParams(-1, 0, 1));
-            LinearLayout column = new LinearLayout(this);
-            column.setOrientation(LinearLayout.VERTICAL);
-            column.setPadding(0, 0, dp(28), 0);
-            column.addView(form, new LinearLayout.LayoutParams(-1, -2));
-            panels.addView(column, new LinearLayout.LayoutParams(0, -1, 1));
-        } else {
-            body.addView(form, new LinearLayout.LayoutParams(-1, -2));
-        }
-        if (savedDevice) {
-            preferredFocus = action("Réessayer le chargement", true, () -> begin("Chargement du catalogue Luna…",
-                                                                                 job -> nativeRestore()));
-            spaced(form, preferredFocus);
-            spaced(form, action("Se déconnecter", false, this::confirmSignOut));
-        } else if (markets.length > 0) {
-            form.addView(text(t("Pays du compte"), tv ? 16 : 14, MUTED));
-            Spinner spinner = new Spinner(this);
-            String[] labels = new String[markets.length / 2];
-            for (int i = 0; i < labels.length; i++) labels[i] = markets[2 * i + 1];
-            // White text on the dark card; the open list keeps the system colours.
-            ArrayAdapter<String> regions = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels) {
-                @Override public View getView(int position, View convertView, ViewGroup parent) {
-                    View view = super.getView(position, convertView, parent);
-                    if (view instanceof TextView label) {
-                        label.setTextColor(INK);
-                        label.setTextSize((tv ? 18 : 16) * TvUi.textScale);
-                    }
-                    return view;
-                }
-            };
-            regions.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            spinner.setAdapter(regions);
-            String preferredMarket = nativePreferredMarket();
-            for (int i = 0; i < labels.length; ++i)
-                if (markets[2 * i].equals(preferredMarket)) marketIndex = i;
-            spinner.setSelection(marketIndex);
-            actions.add(spinner);
-            spinner.setBackgroundTintList(ColorStateList.valueOf(MUTED));
-            if (tv) {
-                TvUi.focusable(spinner);
-                spinner.setOnFocusChangeListener((view, focused) -> view.setBackgroundTintList(
-                    ColorStateList.valueOf(focused ? ACCENT : MUTED)));
-            }
-            form.addView(spinner, new LinearLayout.LayoutParams(-1, dp(tv ? 58 : 48)));
-            preferredFocus = action("Créer un code", true, () -> {
-                marketIndex = spinner.getSelectedItemPosition();
-                begin("Création du code Amazon…", job -> nativeConnect(markets[2 * marketIndex], job));
-            });
-            spaced(form, preferredFocus);
-        }
-        spaced(form, action("Réglages", false, this::videoSettings));
-
-        // The code: the QR on a white plate, which phone cameras read best,
-        // then the address and the code itself.
-        codePanel = new LinearLayout(this);
-        codePanel.setOrientation(LinearLayout.VERTICAL);
-        codePanel.setBackground(card());
-        codePanel.setPadding(dp(tv ? 22 : 16), dp(tv ? 18 : 12), dp(tv ? 22 : 16), dp(tv ? 18 : 12));
-        codeValue = text("", tv ? 40 : 30, INK);
-        codeValue.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        codeValue.setGravity(Gravity.CENTER_HORIZONTAL);
-        codeQr = new ImageView(this);
-        codeQr.setContentDescription("QR");
-        codeQr.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout plate = new FrameLayout(this);
-        plate.setBackground(TvUi.shape(Color.WHITE, dp(14), 0, 0));
-        plate.setPadding(dp(10), dp(10), dp(10), dp(10));
-        int qrSize = dp(tv ? 150 : 125);
-        plate.addView(codeQr, new FrameLayout.LayoutParams(qrSize, qrSize));
-        LinearLayout.LayoutParams plateLayout = new LinearLayout.LayoutParams(-2, -2);
-        plateLayout.gravity = Gravity.CENTER_HORIZONTAL;
-        plateLayout.topMargin = dp(tv ? 12 : 4);
-        if (tv) {
-            // The QR beside the address and the code, so the card stays low
-            // enough for the Cancel button under it.
-            TextView heading = text(t("Scanne le QR code et saisis le code Amazon."), 17, INK);
-            heading.setTypeface(Typeface.DEFAULT_BOLD);
-            codePanel.addView(heading, new LinearLayout.LayoutParams(-1, -2));
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            plateLayout.gravity = Gravity.CENTER_VERTICAL;
-            row.addView(plate, plateLayout);
-            LinearLayout where = new LinearLayout(this);
-            where.setOrientation(LinearLayout.VERTICAL);
-            verificationAddress = text("", 17, ACCENT);
-            where.addView(verificationAddress, new LinearLayout.LayoutParams(-1, -2));
-            codeValue.setGravity(Gravity.START);
-            LinearLayout.LayoutParams codeLayout = new LinearLayout.LayoutParams(-1, -2);
-            codeLayout.topMargin = dp(8);
-            where.addView(codeValue, codeLayout);
-            LinearLayout.LayoutParams whereLayout = new LinearLayout.LayoutParams(0, -2, 1);
-            whereLayout.leftMargin = dp(20);
-            whereLayout.topMargin = dp(12);
-            row.addView(where, whereLayout);
-            codePanel.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            panels.addView(codePanel, new LinearLayout.LayoutParams(0, -2, 1.2f));
-            // The steps explain a new sign-in, not a saved account that failed to load.
-            if (!savedDevice) {
-                stepsPanel = steps();
-                panels.addView(stepsPanel, new LinearLayout.LayoutParams(0, -2, 1.2f));
-            }
-        } else {
-            codeValue.setTextIsSelectable(true);
-            codePanel.addView(plate, plateLayout);
-            codePanel.addView(codeValue, new LinearLayout.LayoutParams(-1, -2));
-            spaced(codePanel, button("Copier le code", false, () -> {
-                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                clipboard.setPrimaryClip(ClipData.newPlainText("Code Amazon", deviceCode));
-            }));
-            spaced(codePanel, button("Ouvrir Amazon", true, () -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(verificationUrl)));
-                } catch (ActivityNotFoundException error) {
-                    setStatus(t("Ouvre cette page sur un autre appareil.") + " " + verificationUrl);
-                }
-            }));
-            LinearLayout.LayoutParams panelLayout = new LinearLayout.LayoutParams(-1, -2);
-            panelLayout.topMargin = dp(12);
-            body.addView(codePanel, panelLayout);
-        }
-        showCodePanel(false);
-        footer(message);
-        refreshActions();
-    }
-
-    // Adds a control under the previous one, with a gap.
-    private void spaced(LinearLayout parent, View view) {
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
-        if (parent.getChildCount() > 0) layout.topMargin = dp(10);
-        parent.addView(view, layout);
-    }
-
-    // On a TV, before a code: the three steps of the sign-in, as on the Mac.
-    private LinearLayout steps() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(card());
-        panel.setPadding(dp(24), dp(20), dp(24), dp(20));
-        TextView heading = text(t("Comment se connecter"), 20, INK);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        panel.addView(heading);
-        String[] lines = {"Choisis le pays de ton compte Amazon, puis crée un code.",
-                          "Scanne le QR code avec ton téléphone ou ouvre la page Amazon.",
-                          "Saisis le code et confirme : ta bibliothèque Luna s’ouvre ici."};
-        for (int i = 0; i < lines.length; i++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView badge = text(String.valueOf(i + 1), 17, INK);
-            badge.setTypeface(Typeface.DEFAULT_BOLD);
-            badge.setGravity(Gravity.CENTER);
-            badge.setBackground(TvUi.shape(BADGE, dp(18), 0, 0));
-            row.addView(badge, new LinearLayout.LayoutParams(dp(36), dp(36)));
-            LinearLayout.LayoutParams lineLayout = new LinearLayout.LayoutParams(0, -2, 1);
-            lineLayout.leftMargin = dp(14);
-            row.addView(text(t(lines[i]), 15, MUTED), lineLayout);
-            LinearLayout.LayoutParams rowLayout = new LinearLayout.LayoutParams(-1, -2);
-            rowLayout.topMargin = dp(16);
-            panel.addView(row, rowLayout);
-        }
-        TextView note = text(t("Aucun mot de passe n’est saisi dans LunaONE."), 14, ACCENT);
-        LinearLayout.LayoutParams noteLayout = new LinearLayout.LayoutParams(-1, -2);
-        noteLayout.topMargin = dp(18);
-        panel.addView(note, noteLayout);
-        return panel;
-    }
-
-    private void showCatalog(String message) {
-        screen = Screen.CATALOG;
-        codePanel = null;
-        actions.clear();
-        library = new LibraryScreen(this, catalog, selectedGame, section, searchText, tv, nativeSimpleLibrary(),
-            this::t, this::connectionAndBattery, new LibraryScreen.Actions() {
-                @Override public void selection(int index) { selectedGame = index; }
-                @Override public void play(int index) { startPlayer(index); }
-                @Override public void section(int index) { openCatalog(index, false); }
-                @Override public void search() { showSearch(); }
-                @Override public void account() { showAccount(); }
-                @Override public void settings() { videoSettings(); }
-                @Override public void cancel() { cancelJob(); }
-            });
-        library.setStatus(t(message));
-        setContentView(library);
-        library.requestApplyInsets();
-        refreshActions();
-        if (exploredWaiting) scheduleExplored();
-    }
-
-    private void showAccount() {
-        if (active != null) return;
-        String detail = catalog.name;
-        if (!catalog.plan.isEmpty()) detail += (detail.isEmpty() ? "" : "\n") + catalog.plan;
-        new AlertDialog.Builder(this).setTitle(t("Compte")).setMessage(detail)
-            .setNegativeButton(t("Annuler"), null)
-            .setPositiveButton(t("Se déconnecter"), (dialog, choice) -> confirmSignOut()).show();
-    }
-
-    private void showSearch() {
-        if (active != null || searchOverlay != null) return;
-        boolean purple;
-        try { purple = nativeVirtualKeyboard(); }
-        catch (RuntimeException unavailable) { purple = false; }
-        if (purple) showKeyboardSearch();
-        else showSystemSearch();
-    }
-
-    // The purple keyboard of the games over the catalog: the controller, the
-    // remote, a finger or a real keyboard type the search; Menu or OK on the
-    // keyboard searches, and the games found are chosen with the controller.
-    private void showKeyboardSearch() {
-        searchButtons = searchHat = searchLeft = searchRight = searchX = searchY = 0;
-        searchShown = null;
-        nativeSearchKeyboard(true, searchText);
-        FrameLayout overlay = new FrameLayout(this);
-        overlay.setBackgroundColor(0x94000000);
-        overlay.setClickable(true);
-        overlay.setOnClickListener(view -> closeSearch());
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(24), dp(16), dp(24), dp(16));
-        card.setClickable(true);
-        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
-        shape.setColor(0xff1a1530);
-        shape.setCornerRadius(dp(20));
-        shape.setStroke(Math.max(1, dp(1)), CARD_EDGE);
-        card.setBackground(shape);
-        TextView title = text(t("Rechercher un jeu"), 20, INK);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        card.addView(title);
-        searchLine = text("", 18, INK);
-        searchLine.setSingleLine(true);
-        searchLine.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        android.graphics.drawable.GradientDrawable field = new android.graphics.drawable.GradientDrawable();
-        field.setColor(0xff0b0916);
-        field.setCornerRadius(dp(10));
-        field.setStroke(Math.max(1, dp(2)), ACCENT);
-        searchLine.setBackground(field);
-        searchLine.setPadding(dp(14), dp(8), dp(14), dp(8));
-        LinearLayout.LayoutParams lineLayout = new LinearLayout.LayoutParams(-1, -2);
-        lineLayout.topMargin = dp(10);
-        card.addView(searchLine, lineLayout);
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(android.view.Gravity.END);
-        Button cancelButton = button("Annuler", false, this::closeSearch);
-        Button searchButton = button("Rechercher", true, () -> submitSearch(searchShown == null ? "" : searchShown));
-        // The controller types on the keyboard: these buttons are for a finger or the mouse.
-        cancelButton.setFocusable(false);
-        searchButton.setFocusable(false);
-        row.addView(cancelButton);
-        LinearLayout.LayoutParams searchLayout = new LinearLayout.LayoutParams(-2, -2);
-        searchLayout.leftMargin = dp(12);
-        row.addView(searchButton, searchLayout);
-        LinearLayout.LayoutParams rowLayout = new LinearLayout.LayoutParams(-1, -2);
-        rowLayout.topMargin = dp(12);
-        card.addView(row, rowLayout);
-        FrameLayout.LayoutParams cardLayout = new FrameLayout.LayoutParams(dp(520), -2,
-            android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
-        cardLayout.topMargin = dp(12);
-        overlay.addView(card, cardLayout);
-        GameKeyboardView keys = new GameKeyboardView(this, () -> controllerVendor);
-        overlay.addView(keys, new FrameLayout.LayoutParams(-1, -1));
-        searchOverlay = overlay;
-        addContentView(overlay, new FrameLayout.LayoutParams(-1, -1));
-        searchTick();
-        overlay.postOnAnimation(searchFrame);
-    }
-
-    private void closeSearch() {
-        if (searchOverlay == null) return;
-        FrameLayout overlay = searchOverlay;
-        searchOverlay = null;
-        overlay.removeCallbacks(searchFrame);
-        if (overlay.getParent() instanceof android.view.ViewGroup parent) parent.removeView(overlay);
-        try { nativeSearchKeyboard(false, null); }
-        catch (RuntimeException unavailable) { }
-        if (library != null) library.requestFocus();
-    }
-
-    private void submitSearch(String typed) {
-        String query = typed.trim();
-        closeSearch();
-        if (query.isEmpty() || active != null) return;
-        begin("Recherche dans le catalogue Luna…", job -> nativeSearch(query, job), () -> searchText = query);
-    }
-
-    // Each frame and with each button: the keyboard reads the controller; the
-    // card shows the search; Enter searches; closed, the search goes away once
-    // the buttons are let go.
-    private void searchTick() {
-        if (searchOverlay == null) return;
-        boolean capture;
-        String[] state;
-        try {
-            capture = nativeSearchPad(searchButtons | searchHat, searchLeft, searchRight, searchX, searchY);
-            state = nativeSearchPoll();
-        } catch (RuntimeException unavailable) {
-            closeSearch();
-            return;
-        }
-        String typed = state[0];
-        if (!typed.equals(searchShown)) {
-            searchShown = typed;
-            searchLine.setText(typed.isEmpty() ? t("Titre du jeu") : typed);
-            searchLine.setTextColor(typed.isEmpty() ? MUTED : INK);
-        }
-        if ("1".equals(state[2])) submitSearch(typed);
-        else if ("0".equals(state[1]) && !capture) closeSearch();
-    }
-
-    // A button of the controller or the remote, or a key of a real keyboard,
-    // while the search is open: all of them go to the keyboard.
-    private boolean searchKey(KeyEvent event) {
-        int key = event.getKeyCode();
-        boolean down = event.getAction() == KeyEvent.ACTION_DOWN, up = event.getAction() == KeyEvent.ACTION_UP;
-        if (isAlphabeticKeyboard(event)) {
-            if (key == KeyEvent.KEYCODE_ESCAPE) {
-                if (up) closeSearch();
-                return true;
-            }
-            String typed = null;
-            if (key == KeyEvent.KEYCODE_DEL) typed = "Backspace";
-            else if (key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) typed = "Enter";
-            else if (buttonMask(key) == 0) {
-                int character = event.getUnicodeChar();
-                if (character > 0) typed = new String(Character.toChars(character));
-            }
-            if (typed != null) {
-                if (down) {
-                    try { nativeSearchType(typed); }
-                    catch (RuntimeException unavailable) { }
-                    searchTick();
-                }
-                return true;
-            }
-        }
-        if (event.getDevice() != null && isGamepad(event)) controllerVendor = event.getDevice().getVendorId();
-        int mask = buttonMask(key);
-        // The remote: OK types the key, Back deletes (and closes once empty).
-        if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER ||
-            key == KeyEvent.KEYCODE_NUMPAD_ENTER) mask = 0x1000;
-        else if (key == KeyEvent.KEYCODE_BACK) mask = 0x2000;
-        else if (key == KeyEvent.KEYCODE_MENU) mask = 0x0010;
-        if (key == KeyEvent.KEYCODE_BUTTON_L2) searchLeft = down ? 255 : 0;
-        else if (key == KeyEvent.KEYCODE_BUTTON_R2) searchRight = down ? 255 : 0;
-        else if (mask == 0) return true;
-        else if (down) searchButtons |= mask;
-        else if (up) searchButtons &= ~mask;
-        searchTick();
-        return true;
-    }
-
-    // The system's keyboard, with the purple one turned off in the settings.
-    private void showSystemSearch() {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        input.setHint(t("Titre du jeu"));
-        input.setText(searchText);
-        input.setSelectAllOnFocus(true);
-        FrameLayout holder = new FrameLayout(this);
-        holder.setPadding(dp(24), 0, dp(24), 0);
-        holder.addView(input, new FrameLayout.LayoutParams(-1, -2));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(t("Rechercher un jeu"))
-            .setView(holder).setNegativeButton(t("Annuler"), null)
-            .setPositiveButton(t("Rechercher"), null).create();
-        Runnable submit = () -> {
-            String query = input.getText().toString().trim();
-            if (query.isEmpty()) {
-                input.setError(t("Saisis le titre d’un jeu."));
-                return;
-            }
-            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
-            dialog.dismiss();
-            begin("Recherche dans le catalogue Luna…", job -> nativeSearch(query, job), () -> searchText = query);
-        };
-        input.setOnEditorActionListener((view, id, event) -> {
-            if (id != EditorInfo.IME_ACTION_SEARCH) return false;
-            submit.run();
-            return true;
-        });
-        dialog.setOnShowListener(ignored -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> submit.run());
-            input.requestFocus();
-        });
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        dialog.show();
-    }
-
-    private void showQr(String url) {
-        byte[] cells = nativeQr(url);
-        if (cells == null || cells.length == 0) return;
-        int side = (int) Math.sqrt(cells.length);
-        int scale = 5;
-        int[] pixels = new int[side * side * scale * scale];
-        for (int y = 0; y < side * scale; y++)
-            for (int x = 0; x < side * scale; x++)
-                pixels[y * side * scale + x] = cells[y / scale * side + x / scale] == 0 ? Color.WHITE : Color.BLACK;
-        codeQr.setImageBitmap(Bitmap.createBitmap(pixels, side * scale, side * scale, Bitmap.Config.ARGB_8888));
-    }
-
-    private record Setting(String title, int selected, String[] values) {}
-
-    // The screen's physical size and refresh rate, for the automatic video mode.
     private void reportDisplay() {
         try {
             android.view.Display.Mode mode = getWindowManager().getDefaultDisplay().getMode();
@@ -1031,83 +389,6 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException unavailable) {
             // The automatic mode then assumes a 1080p, 60 Hz screen.
         }
-    }
-
-    // The settings screen shared by every LunaONE client, over the current screen.
-    private void videoSettings() {
-        if (settingsScreen != null && settingsScreen.getParent() != null) return;
-        settingsScreen = newSettingsScreen();
-        addContentView(settingsScreen, new ViewGroup.LayoutParams(-1, -1));
-        settingsScreen.requestFocus();
-    }
-
-    private SettingsScreen newSettingsScreen() {
-        return new SettingsScreen(this, tv, this::t, new SettingsScreen.Source() {
-            @Override public String[] choices() { return nativePlaybackChoices(Build.VERSION.SDK_INT >= 29); }
-            @Override public String[] notes() { return nativeShortcutNotes(controllerVendor); }
-            @Override public String[] account() {
-                return catalog == null ? new String[0] : new String[]{catalog.name, catalog.plan};
-            }
-            @Override public String[] about() {
-                String version = "";
-                try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-                catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
-                return new String[]{"LunaONE  V" + version, t("Crédit") + "  KazaR-RooT",
-                    t("Projet non affilié à Amazon ni à Amazon Luna.")};
-            }
-            @Override public boolean signedIn() { return savedDevice; }
-        }, new SettingsScreen.Actions() {
-            @Override public void apply(int choice, int value) {
-                try {
-                    if (!nativeSelectPlaybackChoice(choice, value, Build.VERSION.SDK_INT >= 29))
-                        setStatus("Impossible d’enregistrer les réglages vidéo.");
-                    TvUi.textScale = nativeTextSize() / 100f;
-                } catch (RuntimeException failure) {
-                    setStatus(failure.getMessage());
-                }
-                controllerOptions = -1;
-            }
-            @Override public void checkUpdates() { checkForUpdates(); }
-            @Override public void signOut() {
-                closeSettings();
-                confirmSignOut();
-            }
-            @Override public void close() { closeSettings(); }
-        });
-    }
-
-    private void closeSettings() {
-        if (settingsScreen == null) return;
-        if (settingsScreen.getParent() instanceof ViewGroup parent) parent.removeView(settingsScreen);
-        settingsScreen = null;
-        // Language and library view may have changed.
-        if (screen == Screen.CATALOG && active == null) showCatalog("");
-        else if (screen == Screen.LOGIN && active == null) showLogin("");
-    }
-
-    private void checkForUpdates() {
-        AlertDialog progress = new AlertDialog.Builder(this).setTitle(t("Vérifier les mises à jour"))
-            .setMessage(t("Vérification des mises à jour…")).setNegativeButton(t("Annuler"), null).show();
-        new Thread(() -> {
-            String result;
-            try {
-                String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-                result = nativeCheckUpdates(version);
-            } catch (Exception failure) {
-                result = t("Impossible de vérifier les mises à jour sur GitHub.");
-            }
-            String message = result;
-            String update = nativeUpdateVersion();
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || !progress.isShowing()) return;
-                progress.dismiss();
-                AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(t("Vérifier les mises à jour"))
-                    .setMessage(message).setNegativeButton("OK", null);
-                if (!update.isEmpty())
-                    dialog.setPositiveButton(t("Installer la version {}").replace("{}", update), (shown, which) -> installUpdate());
-                dialog.show();
-            });
-        }, "lunaone-updates").start();
     }
 
     // Downloads the APK checked against the release's SHA-256 list, then opens
@@ -1188,129 +469,26 @@ public final class MainActivity extends Activity {
         return details.toString();
     }
 
-    private void openCatalog(int category, boolean explore) {
-        if (active != null) return;
-        begin(explore ? "Exploration du catalogue Luna…" : "Chargement du catalogue…",
-            job -> nativeCatalog(job, category, explore), () -> {
-                section = category;
-                searchText = "";
-            });
-    }
-
-    private void confirmSignOut() {
-        if (active != null) return;
-        new AlertDialog.Builder(this).setMessage(t("Déconnecter ce compte de LunaONE ?"))
-            .setNegativeButton(t("Annuler"), null)
-            .setPositiveButton(t("Se déconnecter"), (dialog, which) -> begin("Déconnexion…", job -> {
-                nativeSignOut();
-                return null;
-            })).show();
-    }
-
-    private void begin(String message, Operation operation) {
-        begin(message, operation, () -> {});
-    }
-
-    private void begin(String message, Operation operation, Runnable applySelection) {
-        if (active != null) return;
-        Job job = new Job(screen);
-        active = job;
-        setStatus(message);
-        refreshActions();
-        ENGINE.execute(() -> {
-            String[] result = null;
-            String error = "";
-            boolean registered = savedDevice;
-            try {
-                result = operation.run(job);
-            } catch (RuntimeException failure) {
-                if (!job.cancelled) error = failure.getMessage();
-            }
-            try {
-                registered = nativeHasRegistration();
-            } catch (RuntimeException failure) {
-                if (error.isEmpty()) error = failure.getMessage();
-            }
-            String[] items = result;
-            String detail = error;
-            boolean persisted = registered;
-            runOnUiThread(() -> {
-                if (active != job || destroyed) return;
-                active = null;
-                savedDevice = persisted;
-                deviceCode = "";
-                verificationUrl = "";
-                if (items != null) {
-                    catalog = new LibraryScreen.Content(items);
-                    applySelection.run();
-                    selectedGame = 0;
-                    showCatalog(detail);
-                } else if (screen == Screen.CATALOG && savedDevice) {
-                    setStatus(job.cancelled ? "Opération annulée." : detail);
-                    refreshActions();
-                } else {
-                    catalog = null;
-                    library = null;
-                    section = ALL_GAMES;
-                    searchText = "";
-                    showLogin(job.cancelled ? "Opération annulée." : detail);
-                }
-            });
-        });
-    }
-
-    private void cancelJob() {
-        if (active == null) return;
-        active.cancelled = true;
-        if (codePanel != null) showCodePanel(false);
-        setStatus("Annulation…");
-        refreshActions();
-    }
-
-    private void refreshActions() {
-        if (screen == Screen.CATALOG) {
-            library.setBusy(active != null, active != null && active.cancelled);
-            return;
-        }
-        boolean available = active == null;
-        for (View action : actions) action.setEnabled(available);
-        cancel.setVisibility(available ? View.GONE : View.VISIBLE);
-        cancel.setEnabled(!available && !active.cancelled);
-        if (tv) {
-            View focus = available ? preferredFocus : cancel;
-            if (focus != null && focus.isEnabled()) {
-                focus.requestFocus();
-            }
-        }
-    }
-
     private void setStatus(String value) {
-        if (screen == Screen.CATALOG) {
-            library.setStatus(t(value));
+        if (screen != Screen.PLAYER || loadingScreen == null || status == null) return;
+        if (value.isEmpty()) {
+            stopLoadingPulse();
+            loadingScreen.setVisibility(View.GONE);
+            launchConfirm = null;
+            if (touchPad != null) touchPad.setVisibility(View.VISIBLE);
             return;
         }
-        if (screen == Screen.PLAYER && loadingScreen != null) {
-            if (value.isEmpty()) {
-                stopLoadingPulse();
-                loadingScreen.setVisibility(View.GONE);
-                launchConfirm = null;
-                if (touchPad != null) touchPad.setVisibility(View.VISIBLE);
-                return;
-            }
-            if (loadingScreen.getVisibility() == View.GONE) return;
-            int stage = value.equals("WebRTC completed") ? 3 :
-                value.startsWith("Requesting a Luna") || value.startsWith("Luna queue") ||
-                value.startsWith("Connecting to Luna") || value.startsWith("WebRTC ") ? 2 : 1;
-            loadingStage = Math.max(loadingStage, stage);
-            if (value.startsWith("Luna queue position ")) {
-                status.setText(t("Position dans la file") + "  " + value.substring("Luna queue position ".length()));
-            } else {
-                String[] states = {"Préparation du flux…", "Connexion au serveur Luna…", "Synchronisation de l’image…"};
-                status.setText(t(states[loadingStage - 1]));
-            }
-            return;
+        if (loadingScreen.getVisibility() == View.GONE) return;
+        int stage = value.equals("WebRTC completed") ? 3 :
+            value.startsWith("Requesting a Luna") || value.startsWith("Luna queue") ||
+            value.startsWith("Connecting to Luna") || value.startsWith("WebRTC ") ? 2 : 1;
+        loadingStage = Math.max(loadingStage, stage);
+        if (value.startsWith("Luna queue position ")) {
+            status.setText(t("Position dans la file") + "  " + value.substring("Luna queue position ".length()));
+        } else {
+            String[] states = {"Préparation du flux…", "Connexion au serveur Luna…", "Synchronisation de l’image…"};
+            status.setText(t(states[loadingStage - 1]));
         }
-        status.setText(t(value));
     }
 
     private void startLoadingPulse() {
@@ -1336,7 +514,7 @@ public final class MainActivity extends Activity {
         loadingPulse = null;
     }
 
-    private FrameLayout launchScreen(LibraryScreen.Content.Game game) {
+    private FrameLayout launchScreen(String title, String coverAddress) {
         FrameLayout screen = new FrameLayout(this);
         screen.setBackgroundColor(0xff100d1d);
         ImageView logo = new ImageView(this);
@@ -1351,11 +529,11 @@ public final class MainActivity extends Activity {
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        cover.setContentDescription(game.title());
+        cover.setContentDescription(title);
         cover.setBackground(TvUi.shape(0xff251939, dp(12), 0, 0));
         cover.setClipToOutline(true);
         content.addView(cover, new LinearLayout.LayoutParams(dp(tv ? 144 : 105), dp(tv ? 192 : 140)));
-        Artwork.show(cover, game.cover());
+        if (coverAddress != null && !coverAddress.isEmpty()) Artwork.show(cover, coverAddress);
         status = text(t("Préparation du flux…"), tv ? 22 : 16, Color.WHITE);
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(12), dp(15), dp(12), dp(12));
@@ -1451,9 +629,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void startPlayer(int index) {
-        if (active != null || index < 0 || index >= catalog.games.size()) return;
-        selectedGame = index;
+    // The game the library screen opened; SceneView.nativeEnded once it is over.
+    private void startPlayer(String title, String cover) {
+        if (active != null || destroyed) {
+            if (scene != null) scene.post(() -> SceneView.nativeEnded(""));
+            return;
+        }
+        if (scene != null) scene.stopTicking();
         screen = Screen.PLAYER;
         surfaceStarted = false;
         Job job = new Job(Screen.PLAYER);
@@ -1479,7 +661,7 @@ public final class MainActivity extends Activity {
             if (current.width != width || current.height != height)
                 picture.setLayoutParams(new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
         });
-        loadingScreen = launchScreen(catalog.games.get(index));
+        loadingScreen = launchScreen(title, cover);
         player.addView(loadingScreen, new FrameLayout.LayoutParams(-1, -1));
         hud = text("", tv ? 19 : 15, Color.WHITE);
         hud.setSingleLine(true);
@@ -1521,7 +703,7 @@ public final class MainActivity extends Activity {
                 ENGINE.execute(() -> {
                     String error = "";
                     try {
-                        if (!job.cancelled) nativePlay(index, surface, job, Build.VERSION.SDK_INT >= 29);
+                        if (!job.cancelled) nativePlay(-1, surface, job, Build.VERSION.SDK_INT >= 29);
                     } catch (RuntimeException failure) {
                         if (!job.cancelled) error = failure.getMessage();
                     }
@@ -1616,33 +798,27 @@ public final class MainActivity extends Activity {
         holdWifi(false);
         hideSystemBars();
         if (!tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        showCatalog(error.isEmpty() ? "Partie fermée." : error);
+        hud = null;
+        status = null;
+        showScene();
+        SceneView.nativeEnded(error);
     }
 
-    // « Intervertir A/B » also applies to LunaONE's screens: A confirms and B
-    // goes back unless the option swaps them.
+    // On the launch screen, the button marked A confirms and B goes back,
+    // whatever their place: a Nintendo controller's A is on the right. The
+    // « Intervertir A/B » setting swaps them too.
     private KeyEvent swapFaceButtons(KeyEvent event) {
         int key = event.getKeyCode();
         if (key != KeyEvent.KEYCODE_BUTTON_A && key != KeyEvent.KEYCODE_BUTTON_B) return event;
-        if (controllerOptions < 0) {
-            try { controllerOptions = nativeControllerOptions(); }
-            catch (RuntimeException unavailable) { controllerOptions = 0; }
-        }
-        if ((controllerOptions & 1) == 0) return event;
+        int options;
+        try { options = nativeControllerOptions(); }
+        catch (RuntimeException unavailable) { options = 0; }
+        InputDevice device = event.getDevice();
+        boolean nintendo = device != null && device.getVendorId() == 0x057e;
+        if (!nintendo && (options & 1) == 0) return event;
         int swapped = key == KeyEvent.KEYCODE_BUTTON_A ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_BUTTON_A;
         return new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), swapped, event.getRepeatCount(),
             event.getMetaState(), event.getDeviceId(), event.getScanCode(), event.getFlags(), event.getSource());
-    }
-
-    // View + Menu in the catalog, once both are let go, opens the search with
-    // the purple keyboard.
-    private void catalogChord() {
-        if (chordView && chordMenu) {
-            chordHeld = true;
-        } else if (chordHeld && !chordView && !chordMenu) {
-            chordHeld = false;
-            if (screen == Screen.CATALOG && active == null && searchOverlay == null && nativeVirtualKeyboard()) showSearch();
-        }
     }
 
     // A pad Android has no layout for (a cheap USB retro pad) sends BUTTON_1 to
@@ -1668,9 +844,12 @@ public final class MainActivity extends Activity {
             case KeyEvent.KEYCODE_BUTTON_11: mapped = KeyEvent.KEYCODE_BUTTON_THUMBL; break;
             case KeyEvent.KEYCODE_BUTTON_12: mapped = KeyEvent.KEYCODE_BUTTON_THUMBR; break;
             case KeyEvent.KEYCODE_BACK: {
+                // A controller, with gamepad buttons: a TV remote declaring a
+                // joystick (the TCL's BT_RC833A) keeps its Back.
                 InputDevice device = event.getDevice();
-                boolean pad = device != null &&
-                    (device.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+                int sources = device == null ? 0 : device.getSources();
+                boolean pad = (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+                    (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
                 mapped = pad && (event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0 ? KeyEvent.KEYCODE_BUTTON_SELECT : 0;
                 break;
             }
@@ -1682,12 +861,48 @@ public final class MainActivity extends Activity {
             event.getFlags(), event.getSource());
     }
 
+    // The library screen: a controller as a whole (its buttons, sticks and
+    // triggers, read about 60 times a second), a remote or a keyboard key by key.
+    private boolean sceneKey(KeyEvent event) {
+        int code = event.getKeyCode();
+        InputDevice device = event.getDevice();
+        if (isGamepad(event) && (KeyEvent.isGamepadButton(code) || isController(device))) {
+            boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+            int vendor = device == null ? 0 : device.getVendorId();
+            if (vendor != 0) controllerVendor = vendor;
+            if (event.getAction() != KeyEvent.ACTION_DOWN && event.getAction() != KeyEvent.ACTION_UP) return true;
+            if (code == KeyEvent.KEYCODE_BUTTON_L2 || code == KeyEvent.KEYCODE_BUTTON_R2) {
+                scene.padTrigger(code == KeyEvent.KEYCODE_BUTTON_L2, down, vendor);
+                return true;
+            }
+            int mask = buttonMask(code);
+            if (mask != 0) {
+                scene.padKey(mask, down, vendor);
+                return true;
+            }
+            if (KeyEvent.isGamepadButton(code)) return true;
+        }
+        // Back closes what is open, then leaves LunaONE.
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                boolean closed;
+                try { closed = SceneView.nativeEscape(); }
+                catch (RuntimeException unavailable) { closed = false; }
+                if (!closed) finish();
+            }
+            return true;
+        }
+        if (scene.key(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         event = standardPadKey(event);
         // While the game loads: an arrow selects « Annuler le lancement du
         // jeu », OK or A presses the selected button. B or Back asks
         // « Êtes-vous sûr ? », and in that question means Non.
         if (screen == Screen.PLAYER && loadingScreen != null && loadingScreen.getVisibility() == View.VISIBLE) {
+            event = swapFaceButtons(event);
             int key = event.getKeyCode();
             boolean down = event.getAction() == KeyEvent.ACTION_DOWN, up = event.getAction() == KeyEvent.ACTION_UP;
             View focused = getCurrentFocus() instanceof Button button && button.isFocusable() ? button : null;
@@ -1732,26 +947,7 @@ public final class MainActivity extends Activity {
             }
             if (name != null) return true;
         }
-        if (screen != Screen.PLAYER) event = swapFaceButtons(event);
-        if (searchOverlay != null) {
-            if (screen == Screen.CATALOG && active == null) return searchKey(event);
-            closeSearch();
-        }
-        if (settingsScreen != null) {
-            if (settingsScreen.getParent() == null) settingsScreen = null;
-            else if (settingsScreen.handleKey(event)) return true;
-        }
-        if (screen == Screen.CATALOG && event.getDevice() != null && isGamepad(event)) {
-            controllerVendor = event.getDevice().getVendorId();
-            boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-            switch (event.getKeyCode()) {
-                case KeyEvent.KEYCODE_BUTTON_SELECT -> chordView = down;
-                case KeyEvent.KEYCODE_BUTTON_START -> chordMenu = down;
-                default -> { return super.dispatchKeyEvent(event); }
-            }
-            catalogChord();
-            return true;
-        }
+        if (screen == Screen.SCENE) return sceneKey(event);
         if (screen == Screen.PLAYER && tv && (event.getKeyCode() == KeyEvent.KEYCODE_BACK ||
             event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
             if (event.getAction() == KeyEvent.ACTION_UP) stopPlayer();
@@ -2003,24 +1199,19 @@ public final class MainActivity extends Activity {
             }
             return true;
         }
-        if (screen == Screen.CATALOG && searchOverlay != null && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
+        if (screen == Screen.SCENE && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-            // The search's keyboard: the left stick and the D-pad move, the
-            // triggers change its size.
-            if (event.getDevice() != null) controllerVendor = event.getDevice().getVendorId();
-            searchX = axis(event, MotionEvent.AXIS_X);
-            searchY = -axis(event, MotionEvent.AXIS_Y);
-            searchLeft = trigger(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE);
-            searchRight = trigger(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS);
+            // A remote declaring a joystick moves nothing.
+            InputDevice device = event.getDevice();
+            if (!isController(device)) return true;
+            controllerVendor = device.getVendorId();
             float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X), hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
-            searchHat = (hatY < -0.5f ? 0x0001 : 0) | (hatY > 0.5f ? 0x0002 : 0) | (hatX < -0.5f ? 0x0004 : 0) |
-                        (hatX > 0.5f ? 0x0008 : 0);
-            searchTick();
+            int hat = (hatY < -0.5f ? 1 : 0) | (hatY > 0.5f ? 2 : 0) | (hatX < -0.5f ? 4 : 0) | (hatX > 0.5f ? 8 : 0);
+            scene.padMotion(hat, trigger(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE),
+                trigger(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS), axis(event, MotionEvent.AXIS_X),
+                -axis(event, MotionEvent.AXIS_Y), axis(event, MotionEvent.AXIS_Z), -axis(event, MotionEvent.AXIS_RZ),
+                controllerVendor);
             return true;
-        }
-        if (screen == Screen.CATALOG && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
-            (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-            if (event.getDevice() != null) controllerVendor = event.getDevice().getVendorId();
         }
         if (screen == Screen.PLAYER && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
@@ -2099,7 +1290,7 @@ public final class MainActivity extends Activity {
         return !tv && getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
     }
 
-    private static boolean controllerConnected() {
+    static boolean controllerConnected() {
         for (int id : InputDevice.getDeviceIds())
             if (isController(InputDevice.getDevice(id))) return true;
         return false;
@@ -2122,7 +1313,7 @@ public final class MainActivity extends Activity {
         return Math.round(Math.max(0, Math.min(1, value)) * 255);
     }
 
-    private static int buttonMask(int key) {
+    static int buttonMask(int key) {
         switch (key) {
             case KeyEvent.KEYCODE_DPAD_UP: return 0x0001;
             case KeyEvent.KEYCODE_DPAD_DOWN: return 0x0002;

@@ -14,6 +14,10 @@
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
+<p align="center">
+  <img src="docs/images/v2-google-tv-library.jpg" width="92%" alt="The LunaONE V2.0 library on Google TV, with section tabs, large game covers and a starry background">
+</p>
+
 > [!IMPORTANT]
 > **Unofficial project.** LunaONE is an independent, open-source client. It is not affiliated with, endorsed by or sponsored by Amazon. You sign in with your own Amazon account and play the games your Luna plan includes.
 
@@ -25,11 +29,6 @@ Play the way you like:
 - **a controller**: Xbox, PlayStation, Nintendo or 8BitDo, over USB or Bluetooth;
 - **a keyboard and a mouse**: real keys in the PC games that accept them, a controller in the others;
 - **a touch screen**, with a virtual gamepad you can move, resize and hide.
-
-<p align="center">
-  <img src="docs/images/freebsd-indiana-jones.jpg" width="92%" alt="Indiana Jones and the Great Circle streaming in 1080p at 60 FPS in a LunaONE window, over the library">
-</p>
-<p align="center"><sub>Indiana Jones and the Great Circle in 1080p at 60 FPS, over the LunaONE library (FreeBSD desktop).</sub></p>
 
 ## Download
 
@@ -52,10 +51,6 @@ The release page explains how to install each one. Once installed, **Settings �
 ## New in V2.0
 
 **A new look, the same on every platform**, from the design proposed by [DarkevilPT](https://github.com/DarkevilPT):
-
-<p align="center">
-  <img src="docs/images/v2-google-tv-library.jpg" width="92%" alt="The LunaONE V2.0 library on Google TV: the sections at the top, a wall of covers on a starry night sky, A Play, X Search and Y Settings at the bottom right">
-</p>
 
 - **One library for Mac, Windows, Linux, FreeBSD, iPhone, iPad, Android, Google TV and Anbernic handhelds.** The sections sit in a bar at the top (**LB / RB** to switch), search and settings beside them, then a wall of large covers on a starry night sky. At the bottom right, **Ⓐ Play · Ⓧ Search · Ⓨ Settings**, each one tapped or clicked too. No more lines of hints: the screen stays light.
 - **LunaONE branding** uses the purple artwork on launchers, the Google TV banner and the KNULLI Ports entry. The sign-in and loading screens use the dark V2.0 artwork.
@@ -109,6 +104,12 @@ The same keyboard arrives on Nintendo Switch and Switch 2 in [LunaNX 4.2.0](http
 ## Screenshots
 
 <table>
+  <tr>
+    <td colspan="2"><img src="docs/images/freebsd-indiana-jones.jpg" alt="Indiana Jones and the Great Circle streaming in 1080p at 60 FPS in a LunaONE window, over the library"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>Indiana Jones and the Great Circle in 1080p at 60 FPS, over the LunaONE library (FreeBSD desktop).</sub></td>
+  </tr>
   <tr>
     <td colspan="2"><img src="docs/images/iphone-fallout4-keyboard.jpg" alt="Fallout 4 on iPhone: the character's name typed with the on-screen keyboard over the game"></td>
   </tr>
